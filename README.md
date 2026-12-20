@@ -109,8 +109,8 @@ BandPilot/
 │       ├── core/RootShell.kt       # su + Shizuku 特权执行器、设备画像
 │       └── core/                   # Arfcn / BandStore / CarrierResolver / CellMonitor / DeviceCatalog / SpeedTest …
 ├── tests/verify_tables.py          # 数据表独立校验（468 项）
-├── docs/                           # 安装说明、能力矩阵、更新说明、截图与 HTML 预览
-├── dist/、ios/、.github/           # 同步上游保留，不保证与定制版一致
+├── docs/                           # 安装说明、能力矩阵、截图与 HTML 预览
+├── ios/、.github/                  # 同步上游保留，不保证与定制版一致
 └── apk_output/                     # 本地构建产物（.gitignore 排除，不入库）
 ```
 

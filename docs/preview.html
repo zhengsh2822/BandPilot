@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BandPilot 1.1.0 · 玻璃质感版预览</title>
+<title>BandPilot 定制版 · 界面预览</title>
 <style>
   :root{
     --text:#0b1a2b; --text2:#51637a; --text3:#8797ac;
@@ -67,6 +67,7 @@
   .foot{margin-top:34px;color:var(--text2);font-size:12px;line-height:1.8}
   code{background:rgba(11,26,43,.07);padding:2px 6px;border-radius:6px;font-size:12px}
   .hash{word-break:break-all}
+  a{color:var(--accent2)}
 </style>
 </head>
 <body>
@@ -75,42 +76,42 @@
     <div class="brand">
       <div class="logo">A</div>
       <div>
-        <h1>BandPilot <span style="font-weight:500;font-size:17px;color:var(--text2)">频段领航 · 1.1.0 玻璃质感版</span></h1>
-        <div class="sub">每个运营商最优频段的「一键强锁」重构 · 酷安风毛玻璃 UI · Android 14+</div>
+        <h1>BandPilot <span style="font-weight:500;font-size:17px;color:var(--text2)">频段领航 · 定制版</span></h1>
+        <div class="sub">基于上游 BandPilot 1.3.2 · Jetpack Compose + AndroidLiquidGlass 液态玻璃 UI · Edge-to-Edge</div>
       </div>
     </div>
     <div style="margin-top:16px">
-      <span class="pill">versionCode 4 · 1.1.0</span>
-      <span class="pill" style="background:rgba(29,140,255,.12);color:var(--accent2);border-color:rgba(29,140,255,.25)">同签名可覆盖安装 1.0.2</span>
-      <span class="pill" style="background:rgba(122,99,255,.12);color:var(--accent3);border-color:rgba(122,99,255,.25)">13 项单测 + 468 项数据校验全过</span>
+      <span class="pill">versionCode 12 · 1.3.2 定制版</span>
+      <span class="pill" style="background:rgba(29,140,255,.12);color:var(--accent2);border-color:rgba(29,140,255,.25)">包名 io.bandpilot.app.custom · 可与原版共存</span>
+      <span class="pill" style="background:rgba(122,99,255,.12);color:var(--accent3);border-color:rgba(122,99,255,.25)">Qualcomm QMI（QRTR）频段通道</span>
     </div>
   </div>
 
   <div class="grid">
     <div class="card">
       <h3>① 三策略 · 每个运营商的最优频段</h3>
-      <p>峰值(93/7) / 均衡(55/45，默认) / 覆盖(20/80)，与 31 家运营商的部署 hint 校准：移动 峰值 n79 / 均衡 n41 / 覆盖 n28；联通·电信 均衡 n78；电信覆盖 n5。</p>
+      <p>峰值(93/7) / 均衡(55/45，默认) / 覆盖(20/80)，与 31 家运营商的部署 hint 校准；默认智能匹配，长按策略条恢复自动。</p>
       <span class="tag">峰值</span><span class="tag">均衡</span><span class="tag">覆盖</span>
     </div>
     <div class="card">
       <h3>② 组合强锁 · 走远不失联</h3>
-      <p>方案 = 主频段 + 同制式备选 + LTE 锚点前二。例：中国移动·均衡 → NR n41 / n28 + LTE B41 / B3。毫米波永不作为主锁频段。</p>
+      <p>方案 = 主频段 + 同制式备选 + LTE 锚点前二。毫米波永不作为主锁频段，降低「一锁就失联」的概率。</p>
       <span class="tag">主备双锁</span><span class="tag">LTE 锚点</span><span class="tag">排除毫米波</span>
     </div>
     <div class="card">
-      <h3>③ 强锁闭环 · 可验证可回退</h3>
-      <p>写入 → Quectel 回读校验（不一致重试）→ 等待驻留 → 未驻留自动降级只锁主频段 → 仍失败自动恢复自动选网。只有制式通道时如实提示"锁不到具体频段"。</p>
-      <span class="tag">回读校验</span><span class="tag">自动降级</span><span class="tag">自动恢复</span>
+      <h3>③ 强锁闭环 · QMI / AT 可验证可回退</h3>
+      <p>Qualcomm QMI（QRTR）或 AT 写入 → 回读校验（不一致重试）→ 等待驻留 → 未驻留自动降级只锁主频段 → 仍失败自动恢复自动选网；只有制式通道时如实提示锁不到具体频段。</p>
+      <span class="tag">QMI / AT</span><span class="tag">回读校验</span><span class="tag">自动恢复</span>
     </div>
     <div class="card">
       <h3>④ 实测驱动 · 持久化实测库</h3>
-      <p>本机扫频/观测的速率落盘，跨启动参与加权：先验 42% + 实测 58%。320Mbps 的 n28 实测可反超 n41 先验；20Mbps 的慢实测不会。</p>
+      <p>本机扫频/观测的速率落盘，跨启动参与加权：先验 42% + 实测 58%。足够快的实测可以翻转先验结论。</p>
       <span class="tag">实测 58%</span><span class="tag">跨启动保留</span><span class="tag">可翻转结论</span>
     </div>
     <div class="card">
-      <h3>⑤ 酷安风玻璃质感</h3>
-      <p>极光渐变背景 + 真实 RenderEffect 模糊底层 + 半透明奶白渐变 + 顶部斜高光 + 磨砂噪点 + 上亮下暗玻璃描边；浅/深双主题跟随系统，Edge-to-Edge。</p>
-      <span class="tag">Glassmorphism</span><span class="tag">深浅双主题</span><span class="tag">底部胶囊导航</span>
+      <h3>⑤ Compose + 液态玻璃 UI</h3>
+      <p>Jetpack Compose 重写 + AndroidLiquidGlass 液态玻璃底部导航（实时模糊、折射与透镜选中态）；浅 / 深双主题跟随系统，Edge-to-Edge 沉浸适配。</p>
+      <span class="tag">Compose</span><span class="tag">AndroidLiquidGlass</span><span class="tag">深浅双主题</span>
     </div>
     <div class="card">
       <h3>⑥ 手动运营商 · 单频段强锁</h3>
@@ -135,22 +136,20 @@
       <div class="logo" style="background:linear-gradient(135deg,#3ddc84,#58b8ff,#a594ff)">A</div>
       <div>
         <h1 style="font-size:20px">深色主题</h1>
-        <div class="sub" style="color:#a9b9d0">跟随系统自动切换，玻璃卡片在深色极光上保持通透与对比度</div>
+        <div class="sub" style="color:#a9b9d0">跟随系统自动切换，液态玻璃导航在深色下保持通透与对比度</div>
       </div>
     </div>
     <div class="shots">
       <div class="shot"><div class="phone"><img src="screenshots/overview_dark.png?v=2" alt="深色概览"></div>
-        <div class="cap">深色 · 概览<small>毛玻璃 / 渐变按钮 / 评分环</small></div></div>
+        <div class="cap">深色 · 概览<small>液态玻璃 / 渐变按钮 / 评分环</small></div></div>
       <div class="shot"><div class="phone"><img src="screenshots/bands_dark.png?v=2" alt="深色频段"></div>
-        <div class="cap">深色 · 频段排行<small>评分条与实测标签</small></div></div>
+        <div class="cap">深色 · 频段排行<small>评分条与部署说明</small></div></div>
     </div>
   </div>
 
   <div class="foot">
-    交付文件：<code>BandPilot-1.1.0-glass-android14plus.apk</code>（10.17 MB）· <code>安装说明.txt</code> · <code>更新说明-1.1.0.md</code><br>
-    APK SHA-256：<span class="hash">391783df8659cf2d4989e9eb7bba63d3adb3115f05e62b9628c8a9d04efa59c9</span><br>
-    签名证书：CN=BandPilot（证书 SHA-256 0ee6c8e4…30bf44，与 1.0.0 / 1.0.2 相同，可直接覆盖升级）<br>
-    页面截图为定制版实机截图（Jetpack Compose + AndroidLiquidGlass 液态玻璃底部导航，红米 Note 12 Turbo / 中国联通 5G NR）。
+    版本：基于上游 BandPilot 1.3.2 的定制版（<code>io.bandpilot.app.custom</code>）· 通道能力矩阵 <a href="CAPABILITY_MATRIX.md">CAPABILITY_MATRIX.md</a> · 安装说明 <a href="INSTALL.md">INSTALL.md</a><br>
+    页面截图为定制版实机截图（Jetpack Compose + AndroidLiquidGlass 液态玻璃底部导航，红米 Note 12 Turbo · 中国联通 5G NR）。
   </div>
 </div>
 </body>
