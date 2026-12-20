@@ -92,14 +92,15 @@
 
 <p align="center">
   <img src="docs/screenshots/overview.png" width="31%" alt="概览（浅色）">
-  <img src="docs/screenshots/bands.png" width="31%" alt="频段排行">
+  <img src="docs/screenshots/bands.png" width="31%" alt="频段排行（浅色）">
   <img src="docs/screenshots/overview_dark.png" width="31%" alt="概览（深色）">
 </p>
 <p align="center">
-  <img src="docs/screenshots/overview-1.2.0.png" width="31%" alt="概览（智能匹配 / ADB 授权）">
-  <img src="docs/screenshots/cells-1.2.0.png" width="31%" alt="下发基站信息">
+  <img src="docs/screenshots/cells.png" width="31%" alt="小区与下发基站信息">
+  <img src="docs/screenshots/tools.png" width="31%" alt="工具">
+  <img src="docs/screenshots/bands_dark.png" width="31%" alt="频段排行（深色）">
 </p>
-<p align="center"><sub>1.3.1：已移除开屏广告，并修复频段排行页在首帧测量前渲染时的整页空白；四页结构与主界面布局保持不变。截图由 Robolectric 原生图形离屏渲染，图中数据为演示数据，不代表真机实测。</sub></p>
+<p align="center"><sub>以上为定制版实机截图：Jetpack Compose + AndroidLiquidGlass 液态玻璃底部导航，浅色 / 深色跟随系统（红米 Note 12 Turbo · 中国联通 5G NR，数据为当时现网实测）。</sub></p>
 
 四页结构：
 
@@ -108,7 +109,7 @@
 - **小区**：当前驻留小区（频段 / PCI / ARFCN / 频点 / RSRP / SINR / RSRQ / TAC / CI）、新增「下发基站信息」卡（服务小区 / SIM / 邻区 / AT 直读）、芯片与诊断、通道能力逐项；
 - **工具**：主动扫描测速、被动观测 90 秒、一键测速、厂商工程模式、RadioInfo、导出报告、恢复默认与运行日志。
 
-更多截图（`cells.png`、`tools.png`、`bands_dark.png`）和玻璃质感的 HTML 预览见 [`docs/preview.html`](docs/preview.html)。
+完整预览页见 [`docs/preview.html`](docs/preview.html)（下载后用浏览器打开，展示上述实机截图）。
 
 ## 1.3.2 更新亮点（root 授权后自动生效）
 
