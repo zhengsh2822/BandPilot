@@ -7,6 +7,9 @@
 > [!WARNING]
 > **BandPilot 可能动了一些人的蛋糕。**
 > 项目随时可能因不可抗力因素下架、停止维护或删除仓库。需要的话请尽快下载、Star 或 Fork 留档，且用且珍惜。
+>
+> [!NOTE]
+> **本仓库为定制 Fork（基于上游 BandPilot 1.3.2）**：Android 端 UI 重写为 Jetpack Compose + AndroidLiquidGlass 液态玻璃底部导航，包名为 `io.bandpilot.app.custom`；保留上游 1.3.2 全部能力（root 授权自动重查、MediaTek AT+EPBSE/AT+EPBSEH、rild-atci 等），并额外内置 Qualcomm QMI（QRTR）频段锁定通道（骁龙 7+ Gen 2 / 865 等实测可用，需 root）。`dist/` 为上游原版发布产物，定制版 APK 由本地构建输出到 `apk_output/`。
 
 ---
 
@@ -31,33 +34,39 @@
 | 芯片与基带识别 | SoC 目录（骁龙 / 天玑 / Exynos / 麒麟 / 展锐 / Tensor / Apple A 目录）；营销机型名、基带厂商双路推断 |
 | 下发基站信息 | 小区页新增：NCI/CI、TAC、PCI、ARFCN、带宽、RSRP/RSRQ/SINR/RSSI、CQI/TA、NR CSI-RS、SIM 卡槽、邻区、AT 直读 QENG |
 | 自动匹配方案 | 按 5G 能力、驻留频段/信号、实测速率自动在峰值/均衡/覆盖间匹配；4G 终端自动切 LTE 主锁；长按策略条恢复自动 |
-| 启动海报弹窗 | 启动首页展示以原始海报为底图的求助开屏（原始赞赏码与「自愿赠予」等原文完整保留），5 秒倒计时结束自动关闭，可点「跳过」/X/外部/返回键提前关闭 |
+| 启动流程 | **无开屏广告**：权限就绪后直接进入首页；主界面四页结构与交互保持不变 |
 | 频段知识库 | 31 个 LTE 频段、27 个 NR 频段；源自 3GPP TS 36.101 / TS 38.104 的 ARFCN 换算与反解 |
 | 三种策略 | **峰值**（容量 93% + 覆盖 7%）、**均衡**（55% + 45%，默认）、**覆盖**（20% + 80%） |
 | 组合强锁 | 主频段 + 同制式备选 + LTE 锚点前二；毫米波不进入强锁主频段，降低「一锁就失联」的概率 |
 | 实测优先 | 逐频段扫描 / 被动观测 / 一键测速；实测库持久化，先验 42% + 实测 58% 加权，足够快的实测可以翻转先验结论 |
-| 写入闭环 | AT 写入 → Quectel 回读解析比对（不一致自动重试）→ 等待驻留 → 未驻留降级只锁主频段 → 仍失败自动恢复自动选网 |
-| 通道能力探测 | 逐个候选串口尝试 AT 回显；探测通用制式通道；在界面逐项展示「能做什么 / 做不了什么」 |
+| 写入闭环 | Qualcomm QMI / AT 写入 → 回读解析比对（不一致自动重试）→ 等待驻留 → 未驻留降级只锁主频段 → 仍失败自动恢复自动选网 |
+| 通道能力探测 | 高通优先探测 QMI NAS（QRTR），其余逐个候选串口尝试 AT 回显；探测通用制式通道；在界面逐项展示「能做什么 / 做不了什么」 |
 | 单频段强锁 | 频段页点按任意一行即可单独强锁；NR 自动带上 LTE 锚点 |
 | 诊断工具 | 主动扫描测速、被动观测 90 秒、一键测速、厂商工程模式、RadioInfo、导出报告、恢复运营商默认、运行日志 |
-| 玻璃质感 UI | 极光渐变背景 + Android 12+ 真实 `RenderEffect` 模糊卡片（10/11 降级半透明玻璃）；浅色 / 深色主题跟随系统；Edge-to-Edge；Canvas 手绘矢量图标 |
+| 玻璃质感 UI | Jetpack Compose 重写 + AndroidLiquidGlass 液态玻璃底部导航（实时模糊、折射与透镜选中态）；浅色 / 深色主题跟随系统；Edge-to-Edge；手绘矢量图标 |
 | iOS 配套 | 同源运营商频段数据、Field Test 读数解码、手动绑定频段 + 测速记录；受平台限制不提供锁频 |
 
 **Android 强锁前提**：设备已 **root** 或已通过 **Shizuku（ADB 调试授权）** 获得 shell 特权，且基带向 AP 暴露了可用通道。仅支持通用制式的机器只能切 NR / LTE / 全制式，不能锁具体频段。
 
 ## 下载与安装
 
-当前版本：**1.2.4「完整保留原始赞赏码 · 无损求助开屏 · 5 秒倒计时 · iOS 16+」**（versionCode 9，Android 10+，minSdk 29；以你提供的原始海报为底图，不重采样赞赏码、不删除原海报文字，改用无损 PNG；在赞赏码上下留白写入完整求助说明；启动弹窗与 1.2.3 相同的 5 秒倒计时交互）。
+当前版本：**1.3.2「修复 root 授权后未识别」**（Android versionCode 12 / minSdk 29；iOS 1.3.2 build 12，CI 构建未签名 IPA；修复 root 授权后状态不刷新、su 弹窗 5 秒超时、部分 root 管理器 su 路径/语法不兼容；保留 1.3.1 的频段排行页修复、去广告与 MediaTek root 锁频；主界面布局保持不变）。
+
+定制 Fork 同步上游 1.3.2（versionCode 12 / versionName 1.3.2），Android 侧额外提供 Compose 液态玻璃 UI 与 Qualcomm QMI 频段通道，包名 `io.bandpilot.app.custom`；下表 `dist/` 链接仍为上游原版产物，定制版 APK 输出在 `apk_output/`（不随源码入库）。
 
 | 文件 | 位置 |
 | --- | --- |
-| 安装包 APK | [`dist/BandPilot-1.2.4-android10plus.apk`](dist/BandPilot-1.2.4-android10plus.apk) |
-| APK SHA-256 | `a0252d63e4fd7085083a8c4b4cd3e59b18f9249ee37282403ad82957ba552809` |
-| 校验和文件 | [`dist/BandPilot-1.2.4-android10plus.apk.sha256`](dist/BandPilot-1.2.4-android10plus.apk.sha256) |
-| iOS 未签名 IPA | [`dist/BandPilot-1.2.4-unsigned.ipa`](dist/BandPilot-1.2.4-unsigned.ipa) |
-| IPA SHA-256 | `222e891e4f422204d2cf5510d523e2cd498af2e38bf4f92131cc0820d71c00e1` |
-| IPA 校验和文件 | [`dist/BandPilot-1.2.4-unsigned.ipa.sha256`](dist/BandPilot-1.2.4-unsigned.ipa.sha256) |
+| 安装包 APK | [`dist/BandPilot-1.3.2-android10plus.apk`](dist/BandPilot-1.3.2-android10plus.apk) |
+| APK SHA-256 | `0d23ec94f718029eae40caa3c5794ad58270a1857881c5d836f2ec5b54fa6571` |
+| 校验和文件 | [`dist/BandPilot-1.3.2-android10plus.apk.sha256`](dist/BandPilot-1.3.2-android10plus.apk.sha256) |
+| iOS 未签名 IPA | [`dist/BandPilot-1.3.2-unsigned.ipa`](dist/BandPilot-1.3.2-unsigned.ipa) |
+| IPA SHA-256 | `e3828da3392d56f69eec734ce7581f182b6f7bd8190890a5c1cd7a2263900818` |
+| IPA 校验和文件 | [`dist/BandPilot-1.3.2-unsigned.ipa.sha256`](dist/BandPilot-1.3.2-unsigned.ipa.sha256) |
 | 安装说明 | [`docs/INSTALL.md`](docs/INSTALL.md) |
+| 更新说明 1.3.2 | [`docs/RELEASE_NOTES-1.3.2.md`](docs/RELEASE_NOTES-1.3.2.md) |
+| 更新说明 1.3.1 | [`docs/RELEASE_NOTES-1.3.1.md`](docs/RELEASE_NOTES-1.3.1.md) |
+| 更新说明 1.3.0 | [`docs/RELEASE_NOTES-1.3.0.md`](docs/RELEASE_NOTES-1.3.0.md) |
+| iOS 工程源码 | [`ios/`](ios/)（版本 1.3.2，已去除启动弹窗；IPA 已由 CI 构建，见上） |
 | 更新说明 1.2.4 | [`docs/RELEASE_NOTES-1.2.4.md`](docs/RELEASE_NOTES-1.2.4.md) |
 | 更新说明 1.2.3 | [`docs/RELEASE_NOTES-1.2.3.md`](docs/RELEASE_NOTES-1.2.3.md) |
 | 更新说明 1.2.2 | [`docs/RELEASE_NOTES-1.2.2.md`](docs/RELEASE_NOTES-1.2.2.md) |
@@ -77,7 +86,7 @@
 5. 测试前确认「恢复默认」可用。建议先备份当前 APK / 关键数据，再在可接受范围内测试。
 
 > [!IMPORTANT]
-> 1.2.4 的 Shizuku 远程执行、各芯片厂商真机 AT 节点权限与时序、厂商工程 Activity 拉起**尚未在实体手机上逐项验证**（验证覆盖到 48 项单测、Android 10/14 启动冒烟和离屏 UI，但构建环境未连接真机/模拟器）。原始赞赏码与「自愿赠予」区域已与底图逐像素比对；APK 与 iOS IPA 内嵌资源均已核对。不同厂商对 AT 节点、`su` 与 Shizuku 的限制差异很大，实际效果取决于机型、基带与运营商现网覆盖。运营商部署评级仅作参考，本机实测才是结论。
+> 1.3.2 的 Shizuku 远程执行、MediaTek `AT+EPBSE/AT+EPBSEH`/`rild-atci` 真机时序、厂商工程 Activity 拉起**尚未在实体手机上逐项验证**（验证覆盖到 49 项单测、Android 10/14 启动冒烟、频段页首帧布局回归、root 身份识别测试和编译/签名校验，构建环境未连接真机/模拟器）。不同厂商对 AT 节点、`su` 与 Shizuku 的限制差异很大，实际效果取决于机型、基带与运营商现网覆盖。运营商部署评级仅作参考，本机实测才是结论。
 
 ## 界面预览
 
@@ -87,11 +96,10 @@
   <img src="docs/screenshots/overview_dark.png" width="31%" alt="概览（深色）">
 </p>
 <p align="center">
-  <img src="docs/screenshots/poster-1.2.4.png" width="31%" alt="1.2.4 求助赞赏弹窗（原始赞赏码完整保留 + 5 秒倒计时）">
-  <img src="docs/screenshots/overview-1.2.0.png" width="31%" alt="1.2.0 概览（智能匹配 / ADB 授权）">
-  <img src="docs/screenshots/cells-1.2.0.png" width="31%" alt="1.2.0 下发基站信息">
+  <img src="docs/screenshots/overview-1.2.0.png" width="31%" alt="概览（智能匹配 / ADB 授权）">
+  <img src="docs/screenshots/cells-1.2.0.png" width="31%" alt="下发基站信息">
 </p>
-<p align="center"><sub>1.2.4 启动弹窗：以原始海报为底图、赞赏码与「自愿赠予」等原文完整保留（无损 PNG），在赞赏码上下留白加入爷爷治疗求助说明，5 秒倒计时 + 独立底栏 + 跳过；1.2.0 的智能匹配与下发基站卡片保留。截图由 Robolectric 原生图形离屏渲染，图中数据为演示数据，不代表真机实测。</sub></p>
+<p align="center"><sub>1.3.1：已移除开屏广告，并修复频段排行页在首帧测量前渲染时的整页空白；四页结构与主界面布局保持不变。截图由 Robolectric 原生图形离屏渲染，图中数据为演示数据，不代表真机实测。</sub></p>
 
 四页结构：
 
@@ -102,7 +110,35 @@
 
 更多截图（`cells.png`、`tools.png`、`bands_dark.png`）和玻璃质感的 HTML 预览见 [`docs/preview.html`](docs/preview.html)。
 
-## 1.2.4 更新亮点（完整保留原始赞赏码）
+## 1.3.2 更新亮点（root 授权后自动生效）
+
+- **根因**：`RootShell.isRoot()` 会把首次失败缓存到下一次手动刷新；`MainActivity.onResume()` 只检查 Shizuku 不检查 root；`su -c id` 仅等 5 秒，Magisk 授权弹窗点得慢就超时；用户在管理器里放行 root 后切回 App 仍显示「未授权」。
+- **修复**：su 等待 5s → 8s；`onResume` / `onWindowFocusChanged(true)` 清 root 缓存并重查；刷新后 900ms 补一次轻量重查；检出 root 立即 `refresh(forceProbe = true)` 重探通道。
+- **兼容**：严格按独立 `uid=0` 判定；支持 `su -c id`、`su 0 id` 及 `/system/bin/su`、`/debug_ramdisk/su`、`/data/adb/ksu/bin/su`、`/data/adb/ap/bin/su` 等路径，覆盖 Magisk / KernelSU / APatch。
+- **诊断**：失败原因写入 `RootShell.lastRootDiagnostic` 并追加到工具页运行日志（超时 / 被拒绝 / 路径问题）。
+- **iOS**：源码同步 1.3.2、无开屏弹窗；GitHub Actions `Build iOS IPA`（[run 50594486250](https://github.com/budongdaimadejilao/BandPilot/actions/runs/50594486250)）成功构建 `BandPilot-1.3.2-unsigned.ipa`（1.3.2 build 12，bundle `io.bandpilot.app`，arm64，MinimumOSVersion 16.0）。
+- **验证**：49 项 Android 单测全过（新增 `RootProbeTest` 2 项）；`verify_tables.py` 468 项通过；APK versionCode 12 / 1.3.2，签名证书不变；Android CI ([run 50594486196](https://github.com/budongdaimadejilao/BandPilot/actions/runs/50594486196)) 与 iOS CI 均成功。
+- 详细见 [`docs/RELEASE_NOTES-1.3.2.md`](docs/RELEASE_NOTES-1.3.2.md)。
+
+## 1.3.1 更新亮点（历史）
+
+- **根因**：`ScrollView.isFillViewport = true` 在频段页于首帧 measure 之前完成 `render()`（快速切页、异步刷新早于布局）时，把整屏高度量给第一张 `GlassCard`，排行卡与说明卡被压成 0 高度；频段行实际已生成，只是整张卡不可见。
+- **修复**：关闭 `isFillViewport`，`pageHost` 始终按内容高度测量；中国联通 + NR 筛选下稳定显示 n78 / n8 / n1 三行（修复前 3 张卡片高度 2157/0/0，修复后 431/913/397）。
+- **回归测试**：`BandPageLayoutTest.bandsPage_firstLayoutBeforeMeasure_stillRendersRows` 在 decor 首次 measure 前渲染频段页，断言三张卡片高度 >0 且 n78 / n8 / n1 与综合分文本可见。
+- **验证**：47 项 Android 单测全过；`verify_tables.py` 468 项通过；APK versionCode 11 / 1.3.1，签名证书不变。
+- 详细见 [`docs/RELEASE_NOTES-1.3.1.md`](docs/RELEASE_NOTES-1.3.1.md)。
+
+## 1.3.0 更新亮点（历史）
+
+- **移除开屏广告**：删除 Android `LaunchPoster.kt`、`assets/launch_poster.png`、iOS `LaunchPosterOverlay.swift` 与 `Resources/launch_poster.png`；权限就绪后直接进入主页，主界面与四页结构不变；APK 体积从 13.05MB 降到 10.46MB。
+- **MediaTek 频段锁**：新增 `AT+EPBSE` / `AT+EPBSEH` 命令族（EngineerMode 同款），支持 LTE+NR 位图读写、固件支持范围校验、回读校验与恢复默认；候选串口增加 `/dev/radio/pttycmd1`、`pttyeng`、`atci1`、`atci-serv-fw`、`atci2`、`ptty2cmd1`，动态枚举加入 `/dev/radio/*`。
+- **root `rild-atci` 通道**：root 下额外通过 `app_process` 运行 `AtciBridge`，连接 `/dev/socket/rild-atci`（大端长度 + AT 命令帧格式）；套接字无回显时自动回退其他串口/制式路径。
+- **探测优化**：自动刷新复用已识别的后端；只有手动「刷新诊断」、顶部刷新按钮或特权变化时才重新枚举串口/波特率，减少重复探测耗时。
+- **保留**：Quectel 新/老、华为、展锐命令族、动态串口与备用波特率、Shizuku 授权后自动重探、双卡制式回退、厂商工程模式、全部四页 UI。
+- 验证：**46 项 Android 单测全过**；`verify_tables.py` 468 项通过；APK（versionCode 10 / 1.3.0）`apksigner` 校验通过，签名证书不变；APK 已不含任何开屏海报资源。
+- 详细见 [`docs/RELEASE_NOTES-1.3.0.md`](docs/RELEASE_NOTES-1.3.0.md)。
+
+## 1.2.4 更新亮点（历史）
 
 - **原始赞赏码完整保留**：直接以用户提供的原始海报为底图，不再重采样赞赏码，不删除「自愿赠予」等原海报文字；仅修改白色留白区。
 - **无损 PNG**：`assets/launch_poster.png` 与 iOS `Resources/launch_poster.png` 采用无损格式，APK、IPA 内嵌资源的赞赏码/头像/点赞徽标/「自愿赠予」区域均与底图逐像素一致。
@@ -169,7 +205,7 @@
 | 频段先验 | 每家运营商 6–10 个频段的实测带宽、覆盖评级、部署角色 | 同一份数据 |
 | 读当前频段 | `TelephonyManager.allCellInfo` → `CellIdentityLte.getEarfcn()` / `CellIdentityNr.getNrarfcn()`，ARFCN 反解频段；NR 优先用 `CellIdentityNr.getBands()` 权威值 | 平台不开放，改由 Field Test 读数 + 内置解码器补齐 |
 | 实测速率 | 内置 HTTP 吞吐测试（Cloudflare / Cachefly / OVH 三级回退），稳态窗口算法 | 同一套端点与算法（URLSession delegate 逐块计时） |
-| 锁定频段 | Qualcomm QMI 通道（QRTR 直连 NAS，读写 LTE / NR-SA / NR-NSA 掩码，root）+ AT 通道（Quectel `QNWPREFCFG`/`QCFG`、华为 `AT^SYSCFGEX`、展锐 `AT+SPLBAND`、MTK `AT+EPBSE`/`AT+EPBSEH`）+ 通用制式控制（`cmd phone` / `settings`）+ 厂商工程模式；root 或 Shizuku 特权执行，逐项 probe 自证 | 无下发通道：频段选择在基带固件内完成，AP 侧没有该接口 |
+| 锁定频段 | Qualcomm QMI 通道（QRTR 直连 NAS/DMS，读写 LTE / NR-SA / NR-NSA 掩码，root）+ AT 通道（Quectel `QNWPREFCFG`/`QCFG`、华为 `AT^SYSCFGEX`、展锐 `AT+SPLBAND`、MTK `AT+EPBSE`/`AT+EPBSEH`）+ 通用制式控制（`cmd phone` / `settings`）+ 厂商工程模式；root 或 Shizuku 特权执行，逐项 probe 自证 | 无下发通道：频段选择在基带固件内完成，AP 侧没有该接口 |
 | 个性化疗效 | 逐频段扫描测速 → 本机频段速度库 → 推荐排序被实测覆盖 | 手动绑定频段 + 测速 → 累积成个人频段速度库 |
 
 **关键设计取舍**：所谓「最快频段」不是常量。同一张卡在写字楼、地铁、郊区，最快的频段会从 n79 掉到 n28；同一频段在晚高峰可能比凌晨慢 10 倍。因此本项目采用：
@@ -186,11 +222,14 @@ BandPilot/
 ├── android/                        # Kotlin + Gradle，minSdk 29 / targetSdk 35（内置 Shizuku AAR 于 app/libs）
 │   └── app/src/main/java/io/bandpilot/app/
 │       ├── MainActivity.kt         # 玻璃 UI 四页（概览 / 频段 / 小区 / 工具）+ 强锁交互
-│       ├── ui/Glass.kt             # 调色盘、极光背景、GlassCard 毛玻璃、图标 / 分段 / 评分环 / 底部导航
-│       ├── ui/LaunchPoster.kt      # 启动首页求助弹窗（5 秒倒计时 + 独立底栏 + 跳过/X/点外部）
+│       ├── ui/FlTheme.kt / FlComponents.kt / FlIcons.kt / FlScreens.kt # Compose 主题、组件、矢量图标与四页界面
+│       ├── ui/LiquidGlassTabBar.kt # AndroidLiquidGlass 液态玻璃底部导航封装（com/kyant/backdrop 源码）
+│       ├── core/QualcommQmiBackend  # core/BandLock.kt 内：高通 QMI NAS 频段通道（qcom-nas-ctl）
 │       └── core/
 │           ├── Arfcn.kt            # EARFCN / NR-ARFCN ↔ MHz 换算 + 频段表
-│           ├── BandLock.kt         # AT 四命令族（Quectel/华为/展锐）、制式后端、能力 probe、AT 直读
+│           ├── BandLock.kt         # AT 命令族（Quectel/华为/展锐/MediaTek）、制式后端、能力 probe、AT 直读
+│           ├── MtkAt.kt            # MediaTek AT+EPBSE/AT+EPBSEH 掩码解析与命令封装
+│           ├── AtciBridge.java     # root 下 app_process 桥接 /dev/socket/rild-atci
 │           ├── BandStore.kt        # 实测库 / 策略 / 自动模式 / 手动运营商 / 最近强锁 持久化
 │           ├── CarrierResolver.kt  # 多源运营商识别 + 虚商标注 + 厂商通道说明/Diag 探测
 │           ├── CellMonitor.kt      # 小区 / 下发基站全字段解析、SIM 卡槽、5G 能力判定
@@ -203,10 +242,9 @@ BandPilot/
 │   ├── project.yml                 # XcodeGen 工程描述
 │   ├── build_ipa.sh                # 一键出未签名 IPA / 重签名 IPA
 │   └── BandPilot/
-│       ├── ContentView.swift       # 概览 / 频段 / 实测 / 工具
-│       ├── LaunchPosterOverlay.swift # 5 秒求助弹窗（iOS 16+）
+│       ├── ContentView.swift       # 概览 / 频段 / 实测 / 工具（无启动弹窗）
 │       ├── Core/{BandTables,Arfcn,AppModel,SpeedRunner}.swift
-│       └── Resources/{carrier_bands.json,launch_poster.png}
+│       └── Resources/carrier_bands.json
 ├── tests/verify_tables.py          # 数据表独立校验（468 项）
 ├── docs/                           # 安装说明、更新说明、能力矩阵、截图与 HTML 预览
 ├── dist/                           # APK、校验和、adb 安装脚本
@@ -231,7 +269,7 @@ gradle :app:assembleRelease --no-daemon
 - 公开仓库**不包含** `bandpilot-release.jks`，也不包含签名口令；`.gitignore` 会排除 `*.jks`、`keystore.properties` 和 `local.properties`。
 - 如果存在 `android/keystore.properties`，Gradle 会用它配置正式签名；否则读取 `BANDPILOT_STORE_FILE / BANDPILOT_STORE_PASSWORD / BANDPILOT_KEY_ALIAS / BANDPILOT_KEY_PASSWORD` 环境变量；两者都没有时自动回退 debug 签名，保证源码可直接编译安装测试包。
 - 自行构建的 debug 签名包无法覆盖官方 1.1.0，会提示签名不一致；需要卸载旧版或使用自己的正式密钥。
-- 发布页的 1.2.4 APK 由作者的原始密钥签名，证书 SHA-256：
+- 1.3.2 APK 由作者的原始密钥签名，证书 SHA-256：
 
 ```text
 0ee6c8e49203e7dcc6ac5b91bae243fa336c26e155f82583dcccde5aa730bf44
@@ -255,7 +293,7 @@ iOS 产物必须在 macOS 上编译（Apple 工具链限定），Windows 侧只�
 ```bash
 cd ios
 brew install xcodegen
-./build_ipa.sh                      # → build/BandPilot-1.2.4-unsigned.ipa
+./build_ipa.sh                      # → build/BandPilot-1.3.2-unsigned.ipa
 ./build_ipa.sh resign "证书名"      # → build/BandPilot-resigned.ipa（可选）
 ```
 
@@ -285,10 +323,11 @@ iOS 上没有「锁频段」这件事可做，原因在架构而不在权限：
 | **AT · Quectel 老式** | 老固件模组 | `AT+QCFG="band",0,<lte hex>,<lte hex>`（仅 LTE） | 同上，`AT+QCFG="band"` 回显识别 |
 | **AT · 华为 Balong** | 海思/华为模组（若暴露串口） | `AT^SYSCFGEX="03",3FFFFFFF,1,2,<lte掩码>,,`（仅 LTE；NR 请求明确拒绝） | `AT^SYSCFGEX?` 回显识别 + 掩码回读校验 |
 | **AT · 紫光展锐** | 展锐模组/设备（若暴露串口） | `AT+SPLBAND=1,…`（LTE 位图）/ `=2,…`（NR FDD/TDD）/ `=3` 回读 | `AT+SPLBAND=3/0` 回显识别；未收录频段拒绝写入 |
-| **AT · 联发科 MTK** | 天玑/Helio 机型（如 MT6991 天玑 9400+ 的 `/dev/ttyC0`；root 下另可用 `rild-atci` 套接字） | `AT+EPBSE?`（GSM/UMTS/LTE 十进制区块掩码）/ `AT+EPBSEH?`（NR 十六进制区块掩码）；写入 `AT+EPBSEH="gsm","umts","<lte 3 区块>","<nr 区块>"`，仅 LTE 固件走 `AT+EPBSE=` | `AT+EPBSE?` / `AT+EPBSEH?` 回显识别（与 EM BandSelect 同款）；写入后回读校验；恢复回写探测时保存的原始掩码基线 |
-| **Qualcomm QMI（QRTR）** | 高通骁龙机型（如 SM7475 骁龙 7+ Gen 2 / 红米 Note 12 Turbo 实测可用），需 root | 随 APK 附带的 `qcom-nas-ctl` 通过 `AF_QIPCRTR` 直连 modem 的 QMI NAS / DMS：`GET` 读回 RAT/LTE/NR-SA/NR-NSA 掩码，`SET` 写 LTE（TLV 0x15/0x24）与 NR-SA/NSA（0x2F/0x30，同时写 0x2B 合并掩码），`reset` 按 DMS 上报的硬件支持频段恢复全频段 | 探测为纯只读（`hardware` + `get`）；写入后 `get` 回读比对；恢复后回读确认与硬件支持掩码一致；即时生效，无需重启 modem |
+| **AT · 联发科 MTK** | 天玑/Helio 机型（如 MT6991 天玑 9400+ 的 `/dev/ttyC0`；root 下另可用 `rild-atci` 套接字） | `AT+EPBSE?` / `AT+EPBSEH?` 读写 GSM/UMTS/LTE/NR 掩码；写入 `AT+EPBSEH="gsm","umts","<lte 区块>","<nr 区块>"`，仅 LTE 固件走 `AT+EPBSE=` | `AT+EPBSE?` / `AT+EPBSEH?` 回显识别 + 回读校验；恢复回写探测时保存的原始掩码基线 |
+| **Qualcomm QMI（QRTR）** | 高通骁龙机型（SM7475 骁龙 7+ Gen 2 / 红米 Note 12 Turbo、SM8250 骁龙 865 / 小米 10 实测可用），需 root | 随包附带的 `qcom-nas-ctl` 经 `AF_QIPCRTR` 直连 NAS/DMS：`GET` 读回 RAT/LTE/NR-SA/NR-NSA，`SET` 写 LTE（TLV 0x15/0x24）与 NR（0x2F/0x30，旧固件自动回退 0x2B 合并掩码），`reset` 按 DMS 硬件支持频段恢复全频段 | 只读 probe（`hardware` + `get`）+ 写后 `get` 回读比对 + 驻留观测；探测成功时跳过耗时 AT 串口枚举；即时生效，无需重启 modem |
 | **制式控制（通用）** | Android 10+ 且有 root 或 Shizuku | `cmd phone set-preferred-network-type 0 <RILConstants>`；失败回退 `settings put global preferred_network_mode`（回读 mode/mode1）；NR only=23 / NR+LTE=24 / NR+LTE+GSM+WCDMA=27 / LTE only=11 | `cmd phone help` 探测 + 写入后读回校验 |
 | **厂商工程模式** | MTK / 三星 Exynos / 华为 / 荣耀 / 展锐 / 小米 / OPPO / 一加 / realme / vivo / iQOO / Google | 拉起 BandSelect、RAT Selection（*#2263#）、项目菜单、展锐工程模式等 | 包存在性检查；`startActivity` 被拒时用 root/Shizuku `am start` |
+| **Diag/NV（仅探测）** | 高通平台 | `/dev/diag`、`/dev/qmi` 等节点存在性检测；NV 写频不执行 | `test -e` 只读探测；频段级锁定优先走上方的 QMI NAS 通道 |
 
 制式控制锁不到具体频段，但可以排掉慢制式（例如强制 NR only 避免拥塞的 LTE 锚点），在 AT 通道不可用的机器上是有效补充。特权来源：**root(su) 优先 → Shizuku(ADB shell) 次之**。逐厂商细节与失败原因见 [`docs/CAPABILITY_MATRIX.md`](docs/CAPABILITY_MATRIX.md)。
 
@@ -313,7 +352,7 @@ python tests/verify_tables.py
 
 ## Android 使用流程
 
-1. 装 APK，授予「电话状态 + 精确位置」，打开系统定位；启动海报弹窗 5 秒倒计时结束自动关闭，或点「跳过」/X 立即关闭。
+1. 装 APK，授予「电话状态 + 精确位置」，打开系统定位；无开屏广告，直接进入主界面。
 2. 想用非 root 特权：安装并启动 Shizuku（ADB 调试授权），打开 App 后自动弹出一次授权；顶栏显示 `ADB ✓`（root 则 `root ✓`）。
 3. **概览**页 Hero 卡：默认**智能匹配**策略；点运营商名可切换/恢复自动识别；手动点选「峰值 / 均衡 / 覆盖」会固定为手动模式，长按策略条恢复智能匹配。
 4. 点「强锁最优频段」：AT 通道执行写入 → 回读校验 → 驻留确认 → 必要时降级 / 恢复；只有通用制式通道时切换制式并明确提示；4G 终端自动使用 LTE 主锁方案。
@@ -335,7 +374,7 @@ python tests/verify_tables.py
 ## 已知限制
 
 - **1.2.1 没有真机 / 模拟器连接**：Shizuku 远程执行、各芯片厂商真机 AT 节点权限与时序、厂商工程 Activity 拉起未在实体设备上验证；AT 健壮性由 43 项单测（含 `StrongLockTest` 6 项与 Robolectric API 29/34 启动冒烟、离屏渲染）覆盖。请把第一条真机测试当作实验，先准备好恢复网络的方法。
-- **高通机型走 QMI 通道（需 root）**：`/dev/smd8` 之类的标准 Qualcomm AT 只有 27.007 基础命令、没有锁频命令族，因此高通平台不依赖 AT，而是由 `qcom-nas-ctl` 经 QRTR 直连 QMI NAS 读写频段掩码（需 root；Shizuku 的 shell 身份通常无法直连 QRTR）。非小米/无 QMI 权限的机型仍会如实探测失败并退到制式控制，probe 结果会如实显示。
+- **高通机型优先走 QMI 通道（需 root）**：`/dev/smd8` 等标准 Qualcomm AT 只有 27.007 基础命令、没有锁频命令族；本定制版由 `qcom-nas-ctl` 经 QRTR 直连 QMI NAS/DMS 读写掩码（旧固件兼容 `0x2B` 合并掩码），探测失败时会如实显示并退到制式控制。其它未暴露通道的机型只能切制式，属于基带/系统策略边界。
 - **通用制式通道锁不到具体频段**，这是 Android 公共 API 的能力边界。
 - **毫米波在国内基本不部署**；应用会排除毫米波作为强锁主频段，但部分海外运营商峰值策略仍可能推荐 n261 / n260 用于展示，不会把它写入强锁主频段。
 - **运营商部署评级会过期**。`version` 字段（`2026.12-r1`）标记数据版本，现网变化请自行更新 `rank[]`。
@@ -357,3 +396,4 @@ BandPilot 是一个个人向的网络实验工具：它把「哪条频段可能�
 - 遇到问题欢迎在仓库里提 Issue，但请先说明机型、系统、root 方式、基带通道探测结果和复现步骤。
 
 且用且珍惜。
+

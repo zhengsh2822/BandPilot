@@ -169,8 +169,8 @@ object CarrierResolver {
 object VendorChannels {
 
     fun advice(vendor: String): String = when (vendor) {
-        "qualcomm" -> "骁龙平台通道：① AT 串口（自动识别 Quectel/华为/展锐命令族，需厂商暴露节点）② 通用制式控制（cmd phone / settings）③ 高通 Diag/QMI 节点（仅探测，专用写频工具使用）④ 工程模式 RadioInfo / 厂商隐藏菜单"
-        "mediatek" -> "联发科平台通道：① MTK 工程模式 BandSelect / BandMode（可手工勾选 LTE/NR 频段）② 通用制式控制（cmd phone / settings）③ 若模组暴露串口则自动识别 AT 命令族"
+        "qualcomm" -> "骁龙平台通道：① Qualcomm QMI（QRTR 直连 NAS/DMS，读写 LTE/NR-SA/NR-NSA 掩码，需 root；探测成功时跳过 AT）② AT 串口（自动识别 Quectel/华为/展锐命令族，需厂商暴露节点）③ 通用制式控制（cmd phone / settings）④ 工程模式 RadioInfo / 厂商隐藏菜单"
+        "mediatek" -> "联发科平台通道：① AT+EPBSE / AT+EPBSEH（EngineerMode 同款，root 下自动尝试 /dev/radio/* 串口与 rild-atci 套接字，支持 LTE/NR 回读校验）② MTK 工程模式 BandSelect / BandMode（可手工勾选 LTE/NR 频段）③ 通用制式控制（cmd phone / settings）"
         "exynos" -> "三星 Exynos 平台通道：① 三星隐藏网络设置 RAT Selection（*#2263#，可逐频段开关）② 通用制式控制（cmd phone / settings）③ AT 串口（若节点存在）"
         "kirin" -> "海思 Kirin 平台通道：① 项目菜单 / 工程模式（*#*#2846579#*#*）② AT^SYSCFGEX 仅支持 LTE 频段掩码（需 AT 串口）③ 通用制式控制（cmd phone / settings）"
         "unisoc" -> "紫光展锐平台通道：① AT+SPLBAND 频段掩码（LTE / NR 均支持，需 AT 串口）② 展锐工程模式（*#*#83781#*#*）③ 通用制式控制（cmd phone / settings）"

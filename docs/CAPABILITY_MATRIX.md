@@ -170,3 +170,31 @@ root 下若存在 MediaTek `rild-atci` 套接字，还会经 `AtciBridge`（`app
 **关于“保证成功”**：对暴露 AT 或厂商频段菜单的机型，上述路径已尽量自动化并给出真实回读结果；对没有开放通道的零售机，Android 应用层只有制式级控制与工程模式手选。任何声称跨全部机型“一键强锁任意频段必定成功”的说法，都不符合基带权限模型。
 
 **排查顺序**：先看「锁频通道能力」卡片的失败明细（节点不存在 / 打不开 / 无 AT 回显 / 有回显但命令族未知）→ 看是否已授予 root 或 Shizuku 并在授权后点「刷新诊断」→ 看「厂商工程模式」是否有可用入口 → 用「通用制式」保住可用网络 → 最后才考虑专用工具。
+
+---
+
+## 1.3.0 root 增强（MediaTek AT+EPBSE/AT+EPBSEH + rild-atci）
+
+### 新增 MediaTek 频段级命令族
+
+| 项目 | 命令 / 行为 |
+| --- | --- |
+| LTE 读写 | `AT+EPBSE?`、`AT+EPBSE=?`、`AT+EPBSE=<gsm>,<umts>,<lte×8>`（十进制 32-bit word，bit0=B1） |
+| NR 读写 | `AT+EPBSEH?`、`AT+EPBSEH=?`、`AT+EPBSEH="gsm","umts","lte","nr"`（十六进制 word；NR 为独立频段掩码） |
+| 兼容退化 | 固件不答 `+EPBSE` 时从 `+EPBSEH` 还原 GSM/UMTS/LTE 掩码；只答 `+EPBSE` 时只支持 LTE 锁 |
+| 安全边界 | 目标频段须在 `AT+EPBSE=?`/`AT+EPBSEH=?` 支持集合内；写入后回读比对；恢复默认写回支持全集并回读 |
+
+### 新增 root 串口/套接字
+
+- 串口候选：`/dev/radio/pttycmd1`、`/dev/radio/pttyeng`、`/dev/radio/atci1`、`/dev/radio/atci-serv-fw`、`/dev/radio/atci2`、`/dev/radio/ptty2cmd1`（实际命令族仍由回显决定）。
+- 动态枚举增加 `/dev/radio/ptty*`、`/dev/radio/atci*`、`/dev/radio/at*`。
+- root 下额外尝试 `/dev/socket/rild-atci`：`app_process` 运行 `io.bandpilot.app.core.AtciBridge`（文件大端长度 + CR 结尾 AT 命令）；要求 ATCI 槽位属性为空或 `0`，只覆盖 1 号卡槽；失败自动回退其他路径。
+
+### 启动与探测优化
+
+- 删除 Android/iOS 开屏海报与弹窗代码，主界面直接展示。
+- 自动刷新复用探测缓存；顶部刷新按钮、工具页「刷新诊断」、root/Shizuku 状态变化时才重新探测。
+
+### 高通 QMI（定制 fork 已内置）
+
+- 本定制 fork 额外内置 Qualcomm QMI（QRTR）NAS 通道（见上方「后端 A2」），覆盖骁龙 7+ Gen 2（红米 Note 12 Turbo）、骁龙 865（小米 10）等实测机型；上游 1.3.2 未包含该路径，高通仅探测 Diag/QMI 节点。
