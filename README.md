@@ -91,14 +91,14 @@
 ## 界面预览
 
 <p align="center">
-  <img src="docs/screenshots/overview.png" width="31%" alt="概览（浅色）">
-  <img src="docs/screenshots/bands.png" width="31%" alt="频段排行（浅色）">
-  <img src="docs/screenshots/overview_dark.png" width="31%" alt="概览（深色）">
+  <img src="docs/screenshots/overview.png?v=2" width="31%" alt="概览（浅色）">
+  <img src="docs/screenshots/bands.png?v=2" width="31%" alt="频段排行（浅色）">
+  <img src="docs/screenshots/overview_dark.png?v=2" width="31%" alt="概览（深色）">
 </p>
 <p align="center">
-  <img src="docs/screenshots/cells.png" width="31%" alt="小区与下发基站信息">
-  <img src="docs/screenshots/tools.png" width="31%" alt="工具">
-  <img src="docs/screenshots/bands_dark.png" width="31%" alt="频段排行（深色）">
+  <img src="docs/screenshots/cells.png?v=2" width="31%" alt="小区与下发基站信息">
+  <img src="docs/screenshots/tools.png?v=2" width="31%" alt="工具">
+  <img src="docs/screenshots/bands_dark.png?v=2" width="31%" alt="频段排行（深色）">
 </p>
 <p align="center"><sub>以上为定制版实机截图：Jetpack Compose + AndroidLiquidGlass 液态玻璃底部导航，浅色 / 深色跟随系统（红米 Note 12 Turbo · 中国联通 5G NR，数据为当时现网实测）。</sub></p>
 
