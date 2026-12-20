@@ -24,13 +24,30 @@ dd bs=1 count=1024 <&3
 |---|---|---|
 | Quectel 新式 | `AT+QNWPREFCFG="lte_band",1:3:8` / `"nr5g_band",41:79` / `"nsa_nr5g_band",…` | Quectel 模组与部分 ODM 固件 |
 | Quectel 老式 | `AT+QCFG="band",0,<lte_mask_hex>,<lte_mask_hex>` | 老版 Quectel 固件 |
-| 清除 | `AT+QNWPREFCFG="lte_band",0` | — |
+| 联发科 MTK | `AT+EPBSE=<gsm>,<umts>,<lte 区块…>`（LTE）/ `AT+EPBSEH="<gsm>","<umts>","<lte 区块>","<nr 区块>"`（LTE+NR） | 天玑/Helio（MT6991 天玑 9400+ 的 `/dev/ttyC0` 实测可读可写；root 下另可用 `/dev/socket/rild-atci` 套接字） |
+| 华为 / 展锐 | `AT^SYSCFGEX`（仅 LTE）/ `AT+SPLBAND`（LTE+NR） | 见 §1.2.0 芯片厂商表 |
+| 清除 | `AT+QNWPREFCFG="lte_band",0`；MTK 回写探测时保存的原始掩码基线 | — |
 
-探测流程（`AtBackend.probe()`）：候选节点列表 → `test -e` 存在性 → 发 `AT` 校验回显 `OK` → 查 `QNWPREFCFG` / `QCFG` 支持。
+探测流程（`AtBackend.probe()`）：候选节点列表 → `test -e` 存在性 → 发 `AT` 校验回显 `OK` → 按厂商顺序查 `QNWPREFCFG` / `QCFG` / `SYSCFGEX` / `SPLBAND` / `EPBSE(EPBSEH)` 支持。
+root 下若存在 MediaTek `rild-atci` 套接字，还会经 `AtciBridge`（`app_process` 加载本 APK 内的桥）以「大端 4 字节长度 + CR 结尾 AT 命令」走该通道。
 **只有 probe 通过才允许 apply**，避免在用户机器上盲发命令。
 
 候选节点（按命中率排序）：
-`/dev/at_mdm0`、`/dev/smd11`、`/dev/smd7`、`/dev/smd8`、`/dev/ttyHS0`、`/dev/ttyHS1`、`/dev/ttyGS0`、`/dev/ccci_uart1`、`/dev/umts_at`、`/dev/radio_at`
+`/dev/at_mdm0`、`/dev/smd11`、`/dev/smd7`、`/dev/smd8`、`/dev/ttyHS0`、`/dev/ttyHS1`、`/dev/ttyGS0`、`/dev/ccci_uart1`、`/dev/umts_at`、`/dev/radio_at`、`/dev/radio/pttycmd1`、`/dev/radio/atci1`、`/dev/radio/pttyeng`
+
+### 后端 A2：Qualcomm QMI（QRTR，能锁**具体频段**，需 root）
+
+高通骁龙机型的标准 AT（如 `/dev/smd8`）只有 27.007 基础命令、没有 `QNWPREFCFG` 等锁频命令族；因此高通平台单独走 QMI NAS：
+
+- 随 APK 附带 arm64 辅助程序 `assets/qcom-nas-ctl`（源码 `android/app/src/main/cpp/qcom_nas_ctl.c`，NDK clang 编译）。
+- 通过 `AF_QIPCRTR`（QRTR）控制服务发现 NAS(3)/DMS(2) 服务，绑定 SIM1 后收发 QMI：
+  - `GET`（0x0034）：解析 RAT(0x11)、legacy(0x12)、LTE 低 64(0x15)、LTE 扩展(0x23)、NR-SA(0x2C)、NR-NSA(0x2D)、NR 模式(0x2B len=4)；
+  - `SET`（0x0033，附带 duration TLV 0x17=1）：LTE 用 0x15（B1–B64）或 0x24（含 B65+ 时 32 字节扩展位图，二者不能同时发）；NR 写 0x2F（SA）/0x30（NSA），并尝试 0x2B 合并掩码（被拒绝仅记 WARN）；
+  - `hardware`：DMS GET_BANDS（0x0045），解析 0x01 legacy、0x10/0x12 LTE、0x13 NR 硬件支持列表；
+  - `reset`：DMS 读硬件支持，把 legacy / LTE / NR 全部写回硬件支持掩码（等价自动全频段）。
+- 探测为纯只读（`hardware` + `get`）；写入为 QMI forcing（即时生效、无需重启 modem）；回读校验用 `get` 比对；恢复后 `get` 与硬件支持掩码一致。
+- 实测：红米 Note 12 Turbo（23049RAD8C / SM7475 骁龙 7+ Gen 2 / Android 17，root）锁定 NR n78 + LTE B3/B8 回读一致并驻留 n78，恢复后回读与硬件支持频段一致；探测成功时跳过耗时的 AT 串口枚举。
+- 前提：root（Shizuku 的 shell uid 通常无法直连 QRTR，会如实报告不可用）。
 
 ### 后端 B：制式控制（**所有** Android 14+ root 机可用，但只锁 RAT）
 
@@ -71,8 +88,8 @@ dd bs=1 count=1024 <&3
 
 | 平台 | AT 通道 | 制式控制 | 工程模式 | 说明 |
 |---|---|---|---|---|
-| **高通 Snapdragon 8 系 / 7 系**（`sm8*`/`sm7*`/`kona`/`lahaina`/`taro`/`kalama`/`pineapple`） | 部分机型 | ✓ | ✓ RadioInfo | 多数零售旗舰**不**暴露 AT 串口；能锁频段的机型集中在开发版/工程机/部分国产定制机。真正通用的高通频段锁在 diag+QMI（`NAS Set System Selection Preference`），本 App 未内置 QMI 客户端，此路径需 QXDM/QPST 外部工具 |
-| **联发科 Dimensity / Helio**（`mt*`） | 部分（`/dev/ttyHS*`、`/dev/ccci_uart1`） | ✓ | ✓ **BandMode** | MTK 的 BandMode 是最实用的路径：能逐频段勾选，root 与否都能进 |
+| **高通 Snapdragon 8 系 / 7 系**（`sm8*`/`sm7*`/`kona`/`lahaina`/`taro`/`kalama`/`pineapple`） | 标准 AT 无锁频命令族 | ✓ | ✓ RadioInfo | 已内置 Qualcomm QMI（QRTR）频段通道（root）：经 `qcom-nas-ctl` 直连 NAS 读写 LTE / NR-SA / NR-NSA 掩码，即时生效并支持回读校验；红米 Note 12 Turbo（SM7475 骁龙 7+ Gen 2 / Android 17）实测可锁 n78 并回读驻留、恢复默认 |
+| **联发科 Dimensity / Helio**（`mt*`） | 部分（`/dev/ttyC0` 实测可用；`AT+EPBSE/EPBSEH`，与 EM BandSelect 同款） | ✓ | ✓ **BandMode** | 天玑 9400+（MT6991 / Android 17 / HyperOS 4）实测 `/dev/ttyC0` 回显正常，可读回 GSM/UMTS/LTE/NR 区块位图并写入；恢复时回写探测保存的原始基线 |
 | **三星 Exynos** | 罕见 | ✓ | ✓ **RAT Selection** | `*#2263#` 里可直接限制 band；程序只能拉起入口，选项需人工点 |
 | **海思 Kirin** | 罕见 | ✓ | ✓ 项目菜单 | 项目菜单可看网络信息，频段限制能力随固件版本差异大 |
 | **紫光展锐 UNISOC** | 少见 | ✓ | ✓ 工程模式 | 常见于入门机型 |
@@ -104,7 +121,7 @@ dd bs=1 count=1024 <&3
 3. 锁了但更慢 → 频段有容量不等于此刻有资源。看 RSRP/SINR：SINR < 0dB 说明干扰重，
    换低频段（n28/n5/n8）通常更稳。
 4. 语音不通（VoLTE 掉） → 强制 NR only 会失去 CS 回落，改 27（NR+LTE+GSM+WCDMA）。
-5. 全部恢复 → 「恢复运营商默认」或 `AT+QNWPREFCFG="lte_band",0`。
+5. 全部恢复 → 「恢复运营商默认」或 `AT+QNWPREFCFG="lte_band",0`；MTK 为回写探测时读到的原始掩码基线（`AT+EPBSEH` / `AT+EPBSE`）。
 
 ---
 
@@ -120,8 +137,8 @@ dd bs=1 count=1024 <&3
 
 | 芯片/模组厂商 | AT 命令族 / 入口 | 回读校验 | 备注 |
 | --- | --- | --- | --- |
-| 高通（Qualcomm） | AT 串口优先 `at_mdm0`、`smd7/8/11`、`ttyHS*`；Diag/QMI 节点仅探测（`/dev/diag`、`/dev/qmi` 等） | 取决于模组命令族 | 主流手机通常不暴露 AT，退到制式控制 + RadioInfo；Diag/QMI 写频不在本 App 范围内 |
-| 联发科（MediaTek） | 串口优先 `ccci_uart1/2`、`ttyC0/1`、`ttyHS*`；工程模式 `BandSelect` / `BandMode` / `NetworkSetting`（`am start` 兜底） | — | 工程模式可手工勾选 LTE/NR 频段 |
+| 高通（Qualcomm） | **Qualcomm QMI（QRTR）**：`qcom-nas-ctl` 直连 NAS/DMS（GET/SET 频段掩码，TLV 0x15/0x24/0x2F/0x30/0x2B），需 root；AT 串口仅在 QMI 不可用时探测 | 支持（写后 `get` 回读比对；恢复后与 DMS 硬件支持掩码一致） | 实测 SM7475 骁龙 7+ Gen 2（红米 Note 12 Turbo）可锁定 n78 + LTE 锚点并驻留；QMI 不可用时退到制式控制 + RadioInfo |
+| 联发科（MediaTek） | 串口优先 `ccci_uart1/2`、`ttyC0/1`、`ttyHS*`；`AT+EPBSE?`（GSM/UMTS/LTE 掩码）/ `AT+EPBSEH?`（NR 掩码）；工程模式 `BandSelect` / `BandMode` / `NetworkSetting`（`am start` 兜底） | 支持（`AT+EPBSE?` / `AT+EPBSEH?` 回读比对；恢复校验与探测基线一致） | 写入走 EM 同款格式：有 NR 能力时统一 `AT+EPBSEH="gsm","umts","lte 3 区块","nr 区块"`，未指定制式的掩码沿用原值不额外收窄；仅 LTE 固件走 `AT+EPBSE=<gsm>,<umts>,<lte…>` |
 | 三星（Exynos） | `umts_at`、`ttyGS*` 等串口；隐藏网络设置 RAT Selection（`*#2263#`）/ ServiceMode | — | 部分运营商固件会限制 RAT Selection |
 | 海思（Kirin / Balong） | AT 串口优先 `ttyGS*`、`ttyHS*`、`ttyS1`、`at_mdm0`；`AT^SYSCFGEX` 仅支持 LTE 掩码 | 支持（`AT^SYSCFGEX?` 位图解析） | 请求 NR 锁定时明确拒绝并说明，不写入 |
 | 紫光展锐（Unisoc） | AT 串口优先 `ttyGS*`、`ttyHS*`、`ttyS1`；`AT+SPLBAND=1,…`(LTE) / `=2,…`(NR) | NR 支持（`AT+SPLBAND=3`） | 未收录频段的掩码拒绝写入；LTE 位图按公开文档 B1–B32 低段 / B33–B64 TDD / B65–B80 高段 |
@@ -145,7 +162,8 @@ dd bs=1 count=1024 <&3
 | AT 串口 | 具体频段 | root/Shizuku 可打开串口；固件支持 Quectel/华为/展锐等命令族 | 固定候选 + `/dev` 动态枚举（新增 MTK `ttyMT*`）；115200 优先，失败时对高概率串口尝试 921600/460800/230400/57600/9600；按 Quectel 实际支持的 `lte_band`/`nr5g_band`/`nsa_nr5g_band` 子命令读写并回读校验 |
 | 通用制式（cmd phone / settings） | 仅 RAT：NR only / NR+LTE / LTE only / 全制式 | root 或 Shizuku | `cmd phone set-preferred-network-type` 尝试双卡槽 0/1；失败回退写 `preferred_network_mode`、`mode1`、`mode2` 并回读任意一个一致值 |
 | 厂商工程模式 | 具体频段（手工勾选） | 厂商保留对应 Activity | 启动 MTK BandSelect/BandMode、三星 RAT Selection（*#2263#）、华为/荣耀项目菜单、展锐工程模式、RadioInfo 等；`startActivity` 被拒时走 root/Shizuku `am start` |
-| Diag/QMI/NV 写频 | 具体频段（厂商 NV） | 专用协议栈、QCN 备份与高风险操作 | 只探测节点，不在 App 内写入；需 QXDM/QPST 等专用工具 |
+| Qualcomm QMI（QRTR） | 具体频段（LTE / NR-SA / NR-NSA 掩码） | root；`qcom-nas-ctl` 经 AF_QIPCRTR 直连 NAS/DMS | 已内置：只读 probe（hardware + get）→ SET → 回读校验 → 驻留观测 → reset 回写硬件支持全频段；即时生效，无需重启 modem |
+| Diag/QMI/NV 写频（NV 项） | 具体频段（厂商 NV） | 专用协议栈、QCN 备份与高风险操作 | 不在 App 内写 NV；需 QXDM/QPST 等专用工具（高通机型优先用上面的 QMI NAS 通道） |
 
 **特权状态会变化，所以探测结果不能永久缓存**：`BackendRegistry` 以 `RootShell.privilegeLabel()` 为缓存键，Shizuku 授权成功后自动重新探测；「刷新诊断」也会调用 `invalidate()` 强制重新枚举串口、波特率与命令族。
 

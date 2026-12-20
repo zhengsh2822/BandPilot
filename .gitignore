@@ -23,3 +23,9 @@ DerivedData/
 # Python
 __pycache__/
 *.pyc
+
+# 本地定制维护资料（不入库）
+SESSION_MEMORY.md
+apk_output/
+demo/
+flclash_dock_demo/

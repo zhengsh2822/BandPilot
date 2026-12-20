@@ -37,6 +37,10 @@ class CellMonitor(private val ctx: Context) {
 
     private fun strOrNull(v: String?): String? = v?.trim()?.takeIf { it.isNotEmpty() && it != "null" && it != "65535" }
 
+    /** 低版本回退字段 getMcc() 已废弃，仅在 mccString 为空时使用。 */
+    @Suppress("DEPRECATION")
+    private fun legacyLteMcc(id: CellIdentityLte): Int = id.mcc
+
     private fun parse(ci: CellInfo, t: BandTables): CellSample? = runCatching {
         when (ci) {
             is CellInfoLte -> {
@@ -48,7 +52,7 @@ class CellMonitor(private val ctx: Context) {
                 val tac = if (Build.VERSION.SDK_INT >= 30)
                     runCatching { id.tac }.getOrNull()?.takeIf { it >= 0 && it != Int.MAX_VALUE } else null
                 val mcc = strOrNull(runCatching { id.mccString }.getOrNull())
-                    ?: id.mcc.takeIf { it in 200..999 }?.toString()
+                    ?: legacyLteMcc(id).takeIf { it in 200..999 }?.toString()
                 val mnc = strOrNull(runCatching { id.mncString }.getOrNull())
                 val ciId = runCatching { id.ci }.getOrNull()?.takeIf { it >= 0 && it != Int.MAX_VALUE }?.toLong()
                 CellSample(
@@ -251,8 +255,8 @@ class CellMonitor(private val ctx: Context) {
         val list = runCatching { sm.activeSubscriptionInfoList }.getOrNull() ?: return emptyList()
         return list.mapNotNull { info ->
             runCatching {
-                val mcc: String? = if (Build.VERSION.SDK_INT >= 29) info.mccString else info.mcc.takeIf { it > 0 }?.toString()
-                val mnc: String? = if (Build.VERSION.SDK_INT >= 29) info.mncString else info.mnc?.toString()?.padStart(2, '0')
+                val mcc: String? = info.mccString
+                val mnc: String? = info.mncString
                 val plmn = if (!mcc.isNullOrBlank() && !mnc.isNullOrBlank()) mcc + mnc else null
                 SimSlotInfo(
                     slotIndex = info.simSlotIndex,

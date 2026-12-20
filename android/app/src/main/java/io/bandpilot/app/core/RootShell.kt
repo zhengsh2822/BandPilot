@@ -89,6 +89,10 @@ object ShizukuBridge {
     }
 }
 
+/** 仅当 id 输出里出现独立的 uid=0（如 uid=0(root) 或 uid=0）才视为 root，避免 uid=1000 之类误判。 */
+internal fun hasRootUid(text: String): Boolean =
+    Regex("(?:^|\\s)uid=0(?:\\(|\\s|$)").containsMatchIn(text)
+
 /**
  * 统一特权执行器：root（su）优先，其次 Shizuku（ADB 调试授权），都没有时退回失败返回。
  * 所有需要特权的动作（AT 通道、cmd phone、settings 写入、am start 工程模式）都过这里。
@@ -97,11 +101,60 @@ object RootShell {
 
     @Volatile private var rootCached: Boolean? = null
 
+    /** 最近一次 root 探测的简要结论，供运行日志定位「给了 root 但没识别」的原因。 */
+    @Volatile var lastRootDiagnostic: String = ""
+        private set
+
+    /** 一些 root 管理器把 su 放在非常规路径；PATH 里的 su 不可用时再逐个尝试。 */
+    private val EXTRA_SU_PATHS = listOf(
+        "/system/bin/su", "/system/xbin/su", "/sbin/su", "/su/bin/su",
+        "/debug_ramdisk/su", "/data/adb/ksu/bin/su", "/data/adb/ap/bin/su",
+    )
+
+    /**
+     * 兼容 Magisk / KernelSU / APatch：
+     *  - 首选 `su -c id`，给 root 授权弹窗留 8 秒确认时间；
+     *  - 超时（多半是弹窗还挂着）或明确被拒绝时，不再重复弹一次；
+     *  - 其他情况再尝试 `su 0 id` 与非常规路径的 su；
+     *  - 结果写入 lastRootDiagnostic，失败原因可以在日志里直接看到。
+     */
     fun isRoot(): Boolean {
         rootCached?.let { return it }
-        val r = exec(listOf("su", "-c", "id"), 5_000)
-        val ok = (r.out + r.err).contains("uid=0")
+        val notes = ArrayList<String>()
+
+        fun trySu(argv: List<String>, timeoutMs: Long, label: String): Boolean {
+            val r = runCatching { exec(argv, timeoutMs) }.getOrElse { ShellResult(-1, "", it.message ?: "执行异常") }
+            val text = (r.out + "\n" + r.err).trim()
+            if (hasRootUid(text)) {
+                lastRootDiagnostic = "uid=0 · $label"
+                return true
+            }
+            val firstLine = text.lineSequence().firstOrNull { it.isNotBlank() }?.take(90) ?: "无输出"
+            notes += "$label → code=${r.code} · $firstLine"
+            return false
+        }
+
+        var ok = trySu(listOf("su", "-c", "id"), 8_000, "su -c id")
+        if (!ok) {
+            val last = notes.lastOrNull().orEmpty()
+            val timedOut = last.contains("code=124")
+            val denied = last.contains("denied", true) || last.contains("not allowed", true) || last.contains("拒绝")
+            if (!timedOut && !denied) {
+                ok = trySu(listOf("su", "0", "id"), 4_000, "su 0 id")
+                if (!ok) {
+                    for (path in EXTRA_SU_PATHS) {
+                        if (!runCatching { File(path).exists() }.getOrDefault(false)) continue
+                        if (trySu(listOf(path, "-c", "id"), 3_000, path)) {
+                            ok = true
+                            break
+                        }
+                    }
+                }
+            }
+        }
         rootCached = ok
+        if (ok) lastRootDiagnostic = "uid=0 · su 可用"
+        else if (notes.isNotEmpty()) lastRootDiagnostic = notes.joinToString(" | ").take(400)
         return ok
     }
 
@@ -193,6 +246,25 @@ class DeviceProfile(private val ctx: Context) {
 
     private val cache = HashMap<String, String>()
 
+    /** 当前 APK 路径：root 下用 app_process 加载本 APK 内的 AtciBridge 时需要 CLASSPATH。 */
+    val apkPath: String get() = runCatching { ctx.applicationInfo.sourceDir }.getOrDefault("")
+
+    /** 将 APK assets 内的可执行辅助程序释放到应用私有目录并 chmod 755，返回绝对路径；失败返回 null。 */
+    fun installAssetExecutable(assetName: String): String? = runCatching {
+        val out = File(ctx.filesDir, assetName)
+        // 与 APK 内资源逐字节比较：应用升级后辅助程序有更新时必须覆盖旧副本，否则会一直跑旧版本
+        val upToDate = out.exists() && out.length() > 0L && runCatching {
+            val fresh = ctx.assets.open(assetName).use { it.readBytes() }
+            fresh.contentEquals(out.readBytes())
+        }.getOrDefault(false)
+        if (!upToDate) {
+            ctx.assets.open(assetName).use { input -> out.outputStream().use { input.copyTo(it) } }
+        }
+        val path = out.absolutePath
+        RootShell.run("chmod 755 '$path'", 4_000)
+        path
+    }.getOrNull()
+
     private val cpuInfo: String by lazy {
         runCatching { File("/proc/cpuinfo").readText() }.getOrDefault("")
     }
@@ -279,6 +351,15 @@ class DeviceProfile(private val ctx: Context) {
 
     fun basebandLabel(): String = SocCatalog.basebandLabel(basebandVendor)
 
+    /** 预热所有 getprop 子进程查询，必须在后台线程调用，避免首次进入页面时在 UI 线程卡顿。 */
+    fun warmUp() {
+        summary()
+        marketingModel()
+        platformLabel()
+        vendorLabel()
+        basebandLabel()
+    }
+
     fun marketingModel(): String {
         val m = marketName
         val base = "$manufacturer $model".trim()
@@ -297,7 +378,12 @@ class DeviceProfile(private val ctx: Context) {
     /** 常见 AT 串口候选：按芯片厂商命中概率排序。Apple 无 Android AT 通道。 */
     fun atCandidates(): List<String> {
         val vendorFirst = when (vendor) {
-            "mediatek" -> listOf("/dev/ccci_uart1", "/dev/ccci_uart2", "/dev/ttyC0", "/dev/ttyC1", "/dev/ttyMT0", "/dev/ttyMT1", "/dev/ttyMT2", "/dev/ttyHS0", "/dev/ttyHS1", "/dev/ttyGS0", "/dev/at_mdm0")
+            "mediatek" -> listOf(
+                "/dev/radio/pttycmd1", "/dev/radio/atci1", "/dev/radio/pttyeng", "/dev/radio/atci-serv-fw",
+                "/dev/radio/atci2", "/dev/radio/ptty2cmd1", "/dev/ccci_uart1", "/dev/ccci_uart2",
+                "/dev/ttyC0", "/dev/ttyC1", "/dev/ttyMT0", "/dev/ttyMT1", "/dev/ttyMT2",
+                "/dev/ttyHS0", "/dev/ttyHS1", "/dev/ttyGS0", "/dev/at_mdm0",
+            )
             "exynos" -> listOf("/dev/umts_at", "/dev/ttyGS0", "/dev/ttyGS1", "/dev/ttyHS0", "/dev/at_mdm0", "/dev/smd7")
             "kirin" -> listOf("/dev/ttyGS0", "/dev/ttyGS1", "/dev/ttyHS0", "/dev/ttyHS1", "/dev/ttyS1", "/dev/at_mdm0", "/dev/smd7")
             "unisoc" -> listOf("/dev/ttyGS0", "/dev/ttyGS1", "/dev/ttyHS0", "/dev/ttyHS1", "/dev/ttyS1", "/dev/at_mdm0")
@@ -308,7 +394,8 @@ class DeviceProfile(private val ctx: Context) {
         val common = listOf(
             "/dev/at_mdm0", "/dev/smd11", "/dev/smd7", "/dev/smd8", "/dev/ttyHS0", "/dev/ttyHS1",
             "/dev/ttyHS2", "/dev/ttyHS3", "/dev/ttyGS0", "/dev/ttyGS1", "/dev/ccci_uart1", "/dev/ttyC0",
-            "/dev/ttyMT0", "/dev/ttyMT1", "/dev/umts_at", "/dev/radio_at", "/dev/ttyS1",
+            "/dev/ttyMT0", "/dev/ttyMT1", "/dev/umts_at", "/dev/radio_at",
+            "/dev/radio/pttycmd1", "/dev/radio/atci1", "/dev/radio/pttyeng", "/dev/ttyS1",
         )
         return (vendorFirst + common).distinct()
     }

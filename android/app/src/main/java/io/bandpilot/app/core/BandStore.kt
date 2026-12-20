@@ -35,6 +35,13 @@ class BandStore(ctx: Context) {
             e.apply()
         }
 
+    /** 液态玻璃档位：0 关闭 / 1 标准 / 2 极致（默认极致，与 FlClash 录屏演示档位一致；可随时在工具页切换）。 */
+    var liquidGlassMode: Int
+        get() = sp.getInt("liquid_glass", 2).coerceIn(0, 2)
+        set(v) {
+            sp.edit().putInt("liquid_glass", v.coerceIn(0, 2)).apply()
+        }
+
     fun loadMeasured(): MutableMap<String, Double> {
         val m = LinkedHashMap<String, Double>()
         val raw = sp.getString("measured", null) ?: return m

@@ -22,9 +22,10 @@
 
 - **系统**：Android 10（API 29）及以上；毛玻璃在 Android 12+ 为原生模糊，Android 10/11 自动降级半透明玻璃。
 - **普通使用（查看、推荐、测速）**：授予「电话状态」「精确位置」并打开系统定位开关。
-- **频段级强锁**：需要 **root** 或 **Shizuku（ADB 调试授权）**，且机型向 AP 暴露了可用 AT 串口。App 自动识别 Quectel 新/老命令族、华为 `AT^SYSCFGEX`、展锐 `AT+SPLBAND`；并动态枚举 `/dev` 串口、尝试备用波特率。
+- **频段级强锁**：需要 **root** 或 **Shizuku（ADB 调试授权）**，且机型向 AP 暴露了可用 AT 串口。App 自动识别 Quectel 新/老命令族、华为 `AT^SYSCFGEX`、展锐 `AT+SPLBAND`、联发科 `AT+EPBSE`/`AT+EPBSEH`（天玑 9400+ 等，`/dev/ttyC0` 实测可用）；并动态枚举 `/dev` 串口（含 `/dev/radio/ptty*`、`/dev/radio/atci*`）、尝试备用波特率；root 下 MediaTek 还会经 `rild-atci` 套接字桥接通道重试。
 - **只有通用制式通道**：按策略切换 `仅 NR / NR+LTE / 全制式 / 仅 LTE`，应用会明确提示锁不到具体频段；可配合「厂商工程模式」手工勾选。
 - **Shizuku**：安装并启动 Shizuku 服务后打开本 App，会自动弹出一次授权请求；授权成功后顶栏显示 `ADB ✓`，并自动重探 AT 通道，无需重启 App。
+- **root**：在 Magisk / KernelSU / APatch 弹窗或管理器里放行后切回 App，会自动重查 root 并重探锁频通道（无需重启）；仍显示未授权时看「运行日志」里的 `root 检测未通过：…` 原因（su 超时 / 被拒绝 / 路径问题），兼容 `su -c id`、`su 0 id` 与非常规路径的 su。
 - **iOS**：部署目标 iOS 16.0+，提供同源频段先验、Field Test 解码、测速记录与启动求助弹窗（同一张无损海报）；iOS 不开放基带锁频接口。
 - **Apple A 系列**：仅纳入芯片目录/基带对照/通道说明（iOS 无 Android 运行环境与频段锁定通道）。
 

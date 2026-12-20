@@ -178,10 +178,13 @@ class Engine(private val ctx: Context) {
         strategy: LockStrategy,
         measured: Map<String, Double> = emptyMap(),
         nrSupported: Boolean? = null,
+        supportedLte: Set<Int>? = null,
+        supportedNr: Set<Int>? = null,
     ): LockPlan {
         val recs = recommend(t, carrier, cells, strategy, measured)
-        val nr = recs.filter { it.rat == "NR" }
-        val lte = recs.filter { it.rat == "LTE" }
+        // 硬件支持集合（如 Qualcomm DMS 上报）：自动剔除本机基带不支持的频段，避免方案写入时整单被拒
+        val nr = recs.filter { it.rat == "NR" && (supportedNr == null || it.band in supportedNr) }
+        val lte = recs.filter { it.rat == "LTE" && (supportedLte == null || it.band in supportedLte) }
         val lteOnlyPlan = nrSupported == false
         val nrPrimary = if (lteOnlyPlan) null else nr.firstOrNull()
         val ltePrimary = lte.firstOrNull()
@@ -282,14 +285,14 @@ class Engine(private val ctx: Context) {
                 if (rsrp >= -88 && isFastestBand && !isBalancedBand) return LockStrategy.PEAK
                 if (rsrp >= -97) return LockStrategy.BALANCED
                 // NR 较弱但 LTE 也不占优时，仍用均衡；只有 LTE 明显更强才偏向覆盖
-                if (bestLte?.rsrp != null && (bestLte.rsrp ?: -999) > rsrp + 8) return LockStrategy.COVERAGE
+                if (bestLte?.rsrp != null && bestLte.rsrp > rsrp + 8) return LockStrategy.COVERAGE
                 return LockStrategy.BALANCED
             }
             return if (isFastestBand) LockStrategy.PEAK else LockStrategy.BALANCED
         }
 
         // 当前没有 NR 小区：5G 终端可能只是当前位置无 NR 覆盖，选均衡避免锁死在窄频段
-        if (bestLte?.rsrp != null && (bestLte.rsrp ?: -999) < -102) return LockStrategy.COVERAGE
+        if (bestLte?.rsrp != null && bestLte.rsrp < -102) return LockStrategy.COVERAGE
         return LockStrategy.BALANCED
     }
 
@@ -345,8 +348,8 @@ class Engine(private val ctx: Context) {
             )
         }
 
-        // ---- AT 通道：真正的频段级强锁 ----
-        step("通道类型：AT 串口 · 频段级强锁（锁到具体频段并回读校验）")
+        // ---- 频段级通道（AT 串口 / Qualcomm QMI）：真正的频段级强锁 ----
+        step("通道类型：${backend.title} · 频段级强锁（锁到具体频段并回读校验）")
         val before = runCatching { backend.readCurrent() }.getOrDefault("")
         step("① 写入前读回：${before.ifBlank { "未读到当前频段设置（继续写入）" }}")
         step("② 写入频段锁定：${plan.targetLine()}")

@@ -111,8 +111,64 @@ class AtParseTest {
         assertEquals(true, AtPortDiscovery.isLikelyAtNode("/dev/ttyHS1"))
         assertEquals(true, AtPortDiscovery.isLikelyAtNode("/dev/ccci_uart1"))
         assertEquals(true, AtPortDiscovery.isLikelyAtNode("/dev/serial/by-path/pci-0000:00:14.0-usb-0:1:1.0-port0"))
+        assertEquals(true, AtPortDiscovery.isLikelyAtNode("/dev/radio/pttycmd1"))
+        assertEquals(true, AtPortDiscovery.isLikelyAtNode("/dev/radio/atci1"))
         assertEquals(false, AtPortDiscovery.isLikelyAtNode("/dev/ttyS0"))
         assertEquals(false, AtPortDiscovery.isLikelyAtNode("/dev/null"))
+    }
+
+    @Test
+    fun mtk_parsesEpbseReadback() {
+        val resp = "+EPBSE: 138,185,168165597,33762,2,0,0,0,0,0\r\n\r\nOK\r\n"
+        assertEquals(
+            listOf(138L, 185L, 168165597L, 33762L, 2L, 0L, 0L, 0L, 0L, 0L),
+            MtkMasks.parseEpbse(resp),
+        )
+        assertNull(MtkMasks.parseEpbse("ERROR"))
+        assertNull(MtkMasks.parseEpbse(""))
+        assertNull(MtkMasks.parseEpbse("+EPBSE: 1,2\r\nOK"))
+    }
+
+    @Test
+    fun mtk_parsesEpbsehReadbackAndConvertsBands() {
+        val resp = "+EPBSEH: \"0000008a\",\"000000b9\",\"0A0600DD000083E200000002\"," +
+            "\"0A0000D5000081A000003002\",\"\"\r\nOK\r\n"
+        val h = MtkMasks.parseEpbseh(resp)!!
+        assertEquals(0x8aL, h.gsm)
+        assertEquals(0xb9L, h.umts)
+        assertEquals(listOf(0x0A0600DDL, 0x83E2L, 2L), h.lteChunks)
+        assertEquals(listOf(0x0A0000D5L, 0x81A0L, 0x3002L), h.nrChunks)
+        // 区块 0 的 0x0A0000D5：bits 0,2,4,6,7,25,27 → n1/n3/n5/n7/n8/n26/n28
+        assertEquals(setOf(1, 3, 5, 7, 8, 26, 28), MtkMasks.bandsFromChunks(listOf(0x0A0000D5L)))
+        // 反向编码：只留 n41（区块1 bit8）+ n78（区块2 bit13）
+        val chunks = MtkMasks.chunksForBands(setOf(41, 78), 3)!!
+        assertEquals(listOf(0L, 1L shl 8, 1L shl 13), chunks)
+        assertEquals(setOf(41, 78), MtkMasks.bandsFromChunks(chunks))
+        assertNull(MtkMasks.chunksForBands(setOf(0), 1))
+        assertNull(MtkMasks.chunksForBands(setOf(600), 1))
+        assertNull(MtkMasks.parseEpbseh("+EPBSEH: \"0000008a\",\"000000b9\",\"ZZZZ\",\"\"\r\nOK"))
+    }
+
+    @Test
+    fun mtk_buildsEpbsehAndEpbseCommands() {
+        val bseh = MtkMasks.epbsehCommand(
+            0x8aL, 0xb9L,
+            listOf(0x0A0600DDL, 0x83E2L, 2L),
+            listOf(0x0A0000D5L, 0x81A0L, 0x3002L),
+        )
+        assertEquals(
+            "AT+EPBSEH=\"0000008a\",\"000000b9\",\"0a0600dd000083e200000002\",\"0a0000d5000081a000003002\"",
+            bseh,
+        )
+        // LTE 区块不足 3 个时补 0
+        assertEquals(
+            "AT+EPBSEH=\"000000ff\",\"0000ffff\",\"000000010000000000000000\",\"00000002\"",
+            MtkMasks.epbsehCommand(255L, 65535L, listOf(1L), listOf(2L)),
+        )
+        assertEquals(
+            "AT+EPBSE=138,185,168165597,33762,2,0",
+            MtkMasks.epbseCommand(138L, 185L, listOf(168165597L, 33762L, 2L, 0L)),
+        )
     }
 
     @Test

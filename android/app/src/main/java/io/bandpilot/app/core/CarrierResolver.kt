@@ -115,19 +115,19 @@ object CarrierResolver {
         when {
             simCarrier != null -> {
                 carrier = simCarrier
-                plmn = formatPlmn(sim!!.first, sim.second)
+                plmn = formatPlmn(sim.first, sim.second)
                 basis = "SIM PLMN $plmn"
                 confidence = if (mvno != null) 92 else 96
             }
             netCarrier != null -> {
                 carrier = netCarrier
-                plmn = formatPlmn(net!!.first, net.second)
+                plmn = formatPlmn(net.first, net.second)
                 basis = "网络 PLMN $plmn"
                 confidence = 90
             }
             cellCarrier != null -> {
                 carrier = cellCarrier
-                plmn = formatPlmn(cell!!.first, cell.second)
+                plmn = formatPlmn(cell.first, cell.second)
                 basis = "服务小区 PLMN $plmn"
                 confidence = 84
             }

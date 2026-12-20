@@ -169,7 +169,7 @@
 | 频段先验 | 每家运营商 6–10 个频段的实测带宽、覆盖评级、部署角色 | 同一份数据 |
 | 读当前频段 | `TelephonyManager.allCellInfo` → `CellIdentityLte.getEarfcn()` / `CellIdentityNr.getNrarfcn()`，ARFCN 反解频段；NR 优先用 `CellIdentityNr.getBands()` 权威值 | 平台不开放，改由 Field Test 读数 + 内置解码器补齐 |
 | 实测速率 | 内置 HTTP 吞吐测试（Cloudflare / Cachefly / OVH 三级回退），稳态窗口算法 | 同一套端点与算法（URLSession delegate 逐块计时） |
-| 锁定频段 | AT 通道（Quectel `QNWPREFCFG`/`QCFG`、华为 `AT^SYSCFGEX`、展锐 `AT+SPLBAND`）+ 通用制式控制（`cmd phone` / `settings`）+ 厂商工程模式；root 或 Shizuku 特权执行，逐项 probe 自证 | 无下发通道：频段选择在基带固件内完成，AP 侧没有该接口 |
+| 锁定频段 | Qualcomm QMI 通道（QRTR 直连 NAS，读写 LTE / NR-SA / NR-NSA 掩码，root）+ AT 通道（Quectel `QNWPREFCFG`/`QCFG`、华为 `AT^SYSCFGEX`、展锐 `AT+SPLBAND`、MTK `AT+EPBSE`/`AT+EPBSEH`）+ 通用制式控制（`cmd phone` / `settings`）+ 厂商工程模式；root 或 Shizuku 特权执行，逐项 probe 自证 | 无下发通道：频段选择在基带固件内完成，AP 侧没有该接口 |
 | 个性化疗效 | 逐频段扫描测速 → 本机频段速度库 → 推荐排序被实测覆盖 | 手动绑定频段 + 测速 → 累积成个人频段速度库 |
 
 **关键设计取舍**：所谓「最快频段」不是常量。同一张卡在写字楼、地铁、郊区，最快的频段会从 n79 掉到 n28；同一频段在晚高峰可能比凌晨慢 10 倍。因此本项目采用：
@@ -285,9 +285,10 @@ iOS 上没有「锁频段」这件事可做，原因在架构而不在权限：
 | **AT · Quectel 老式** | 老固件模组 | `AT+QCFG="band",0,<lte hex>,<lte hex>`（仅 LTE） | 同上，`AT+QCFG="band"` 回显识别 |
 | **AT · 华为 Balong** | 海思/华为模组（若暴露串口） | `AT^SYSCFGEX="03",3FFFFFFF,1,2,<lte掩码>,,`（仅 LTE；NR 请求明确拒绝） | `AT^SYSCFGEX?` 回显识别 + 掩码回读校验 |
 | **AT · 紫光展锐** | 展锐模组/设备（若暴露串口） | `AT+SPLBAND=1,…`（LTE 位图）/ `=2,…`（NR FDD/TDD）/ `=3` 回读 | `AT+SPLBAND=3/0` 回显识别；未收录频段拒绝写入 |
+| **AT · 联发科 MTK** | 天玑/Helio 机型（如 MT6991 天玑 9400+ 的 `/dev/ttyC0`；root 下另可用 `rild-atci` 套接字） | `AT+EPBSE?`（GSM/UMTS/LTE 十进制区块掩码）/ `AT+EPBSEH?`（NR 十六进制区块掩码）；写入 `AT+EPBSEH="gsm","umts","<lte 3 区块>","<nr 区块>"`，仅 LTE 固件走 `AT+EPBSE=` | `AT+EPBSE?` / `AT+EPBSEH?` 回显识别（与 EM BandSelect 同款）；写入后回读校验；恢复回写探测时保存的原始掩码基线 |
+| **Qualcomm QMI（QRTR）** | 高通骁龙机型（如 SM7475 骁龙 7+ Gen 2 / 红米 Note 12 Turbo 实测可用），需 root | 随 APK 附带的 `qcom-nas-ctl` 通过 `AF_QIPCRTR` 直连 modem 的 QMI NAS / DMS：`GET` 读回 RAT/LTE/NR-SA/NR-NSA 掩码，`SET` 写 LTE（TLV 0x15/0x24）与 NR-SA/NSA（0x2F/0x30，同时写 0x2B 合并掩码），`reset` 按 DMS 上报的硬件支持频段恢复全频段 | 探测为纯只读（`hardware` + `get`）；写入后 `get` 回读比对；恢复后回读确认与硬件支持掩码一致；即时生效，无需重启 modem |
 | **制式控制（通用）** | Android 10+ 且有 root 或 Shizuku | `cmd phone set-preferred-network-type 0 <RILConstants>`；失败回退 `settings put global preferred_network_mode`（回读 mode/mode1）；NR only=23 / NR+LTE=24 / NR+LTE+GSM+WCDMA=27 / LTE only=11 | `cmd phone help` 探测 + 写入后读回校验 |
 | **厂商工程模式** | MTK / 三星 Exynos / 华为 / 荣耀 / 展锐 / 小米 / OPPO / 一加 / realme / vivo / iQOO / Google | 拉起 BandSelect、RAT Selection（*#2263#）、项目菜单、展锐工程模式等 | 包存在性检查；`startActivity` 被拒时用 root/Shizuku `am start` |
-| **Diag/QMI（仅探测）** | 高通平台 | `/dev/diag`、`/dev/qmi` 等节点存在性检测；不执行写入 | `test -e` 只读探测，展示在通道卡片 |
 
 制式控制锁不到具体频段，但可以排掉慢制式（例如强制 NR only 避免拥塞的 LTE 锚点），在 AT 通道不可用的机器上是有效补充。特权来源：**root(su) 优先 → Shizuku(ADB shell) 次之**。逐厂商细节与失败原因见 [`docs/CAPABILITY_MATRIX.md`](docs/CAPABILITY_MATRIX.md)。
 
@@ -334,7 +335,7 @@ python tests/verify_tables.py
 ## 已知限制
 
 - **1.2.1 没有真机 / 模拟器连接**：Shizuku 远程执行、各芯片厂商真机 AT 节点权限与时序、厂商工程 Activity 拉起未在实体设备上验证；AT 健壮性由 43 项单测（含 `StrongLockTest` 6 项与 Robolectric API 29/34 启动冒烟、离屏渲染）覆盖。请把第一条真机测试当作实验，先准备好恢复网络的方法。
-- **AT 通道机型覆盖不完整**。主流高通旗舰多数不向 AP 暴露 AT 串口，只剩制式控制；probe 结果会如实显示。厂商策略不是 App 缺陷。
+- **高通机型走 QMI 通道（需 root）**：`/dev/smd8` 之类的标准 Qualcomm AT 只有 27.007 基础命令、没有锁频命令族，因此高通平台不依赖 AT，而是由 `qcom-nas-ctl` 经 QRTR 直连 QMI NAS 读写频段掩码（需 root；Shizuku 的 shell 身份通常无法直连 QRTR）。非小米/无 QMI 权限的机型仍会如实探测失败并退到制式控制，probe 结果会如实显示。
 - **通用制式通道锁不到具体频段**，这是 Android 公共 API 的能力边界。
 - **毫米波在国内基本不部署**；应用会排除毫米波作为强锁主频段，但部分海外运营商峰值策略仍可能推荐 n261 / n260 用于展示，不会把它写入强锁主频段。
 - **运营商部署评级会过期**。`version` 字段（`2026.12-r1`）标记数据版本，现网变化请自行更新 `rank[]`。

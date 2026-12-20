@@ -39,6 +39,7 @@ enum class AtProfile(val label: String) {
     QUECTEL_OLD("Quectel QCFG 老式"),
     HUAWEI("Huawei AT^SYSCFGEX"),
     UNISOC("Unisoc AT+SPLBAND"),
+    MTK("MediaTek AT+EPBSE/EPBSEH"),
 }
 
 /** 展锐 AT+SPLBAND 频段掩码换算（依据公开的 UNISOC AT Command 文档 / UDX710 实测记录）。 */
@@ -84,6 +85,222 @@ object UnisocMasks {
         val f = nrFdd.filterValues { (it and fdd) != 0 }.keys
         val t = nrTdd.filterValues { (it and tdd) != 0 }.keys
         return f to t
+    }
+}
+
+/**
+ * MediaTek AT+EPBSE / AT+EPBSEH 频段掩码换算（依据 EngineerMode BandSelect 反编译逻辑与 MT6991 实测）。
+ *
+ *  - `AT+EPBSE?`  → `+EPBSE: gsm,umts,lte0,lte1[,lte2...lte7]`（十进制，最多 10 字段）
+ *  - `AT+EPBSEH?` → `+EPBSEH: "gsm8hex","umts8hex","<lte区块hex>","<nr区块hex>",""`
+ *  - 每个 LTE/NR 区块为 32 位，band = 区块序号*32 + bit + 1（区块 0 对应频段 1..32）
+ *  - 写入：有 NR 能力时统一走 `AT+EPBSEH="gsm","umts","<3 个 LTE 区块>","<NR 区块>"`；
+ *    仅 LTE 固件走 `AT+EPBSE=<gsm>,<umts>,<lte0>,<lte1>...`
+ */
+object MtkMasks {
+    data class Epbseh(
+        val gsm: Long,
+        val umts: Long,
+        val lteChunks: List<Long>,
+        val nrChunks: List<Long>,
+    )
+
+    /** 解析 AT+EPBSE? 回读：返回 [gsm, umts, lte0, lte1, ...]，失败返回 null。 */
+    fun parseEpbse(resp: String): List<Long>? {
+        if (resp.isBlank()) return null
+        for (raw in resp.lines()) {
+            val line = raw.trim()
+            val idx = line.indexOf("+EPBSE:")
+            if (idx < 0) continue
+            val parts = line.substring(idx + "+EPBSE:".length).split(',').map { it.trim() }
+            if (parts.size < 4) return null
+            return parts.map { it.toLongOrNull() ?: return null }
+        }
+        return null
+    }
+
+    /** 解析 AT+EPBSEH? 回读；字段 2 为 LTE 区块串，字段 3 为 NR 区块串（空串表示无 NR 掩码）。 */
+    fun parseEpbseh(resp: String): Epbseh? {
+        if (resp.isBlank()) return null
+        for (raw in resp.lines()) {
+            val line = raw.trim()
+            val idx = line.indexOf("+EPBSEH:")
+            if (idx < 0) continue
+            val fields = line.substring(idx + "+EPBSEH:".length).split(',')
+                .map { it.trim().trim('"').trim() }
+            if (fields.size < 4) return null
+            val gsm = fields[0].toLongOrNull(16) ?: return null
+            val umts = fields[1].toLongOrNull(16) ?: return null
+            val lte = parseHexChunks(fields[2]) ?: return null
+            val nr = if (fields[3].isEmpty()) emptyList() else parseHexChunks(fields[3]) ?: return null
+            return Epbseh(gsm, umts, lte, nr)
+        }
+        return null
+    }
+
+    /** 每 8 个十六进制字符为一个 32 位区块；不足 8 位时按 MTK 固件习惯在尾部补 0。 */
+    private fun parseHexChunks(hex: String): List<Long>? {
+        val s = hex.trim()
+        if (s.isEmpty()) return emptyList()
+        if (!s.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) return null
+        val padded = if (s.length % 8 == 0) s else s + "0".repeat(8 - s.length % 8)
+        val out = ArrayList<Long>(padded.length / 8)
+        var i = 0
+        while (i < padded.length) {
+            out += padded.substring(i, i + 8).toLongOrNull(16) ?: return null
+            i += 8
+        }
+        return out
+    }
+
+    /** 32 位区块掩码 → 频段集合。 */
+    fun bandsFromChunks(chunks: List<Long>): Set<Int> {
+        val out = sortedSetOf<Int>()
+        chunks.forEachIndexed { idx, mask ->
+            for (bit in 0 until 32) {
+                if ((mask ushr bit) and 1L != 0L) out += idx * 32 + bit + 1
+            }
+        }
+        return out
+    }
+
+    /** 频段集合 → 至少 chunkCount 个 32 位掩码；频段非法或超出 512 返回 null。 */
+    fun chunksForBands(bands: Set<Int>, chunkCount: Int): List<Long>? {
+        if (bands.isEmpty()) return List(chunkCount.coerceAtLeast(0)) { 0L }
+        if (bands.any { it < 1 || it > 512 }) return null
+        val needed = (bands.max() - 1) / 32 + 1
+        val arr = LongArray(maxOf(chunkCount, needed))
+        for (b in bands) {
+            val idx = (b - 1) / 32
+            val bit = (b - 1) % 32
+            arr[idx] = arr[idx] or (1L shl bit)
+        }
+        return arr.toList()
+    }
+
+    /** AT+EPBSE=<gsm>,<umts>,<lte0>,<lte1>...（十进制，字段数与回读一致）。 */
+    fun epbseCommand(gsm: Long, umts: Long, lteChunks: List<Long>): String = buildString {
+        append("AT+EPBSE=").append(gsm).append(',').append(umts)
+        for (c in lteChunks) append(',').append(c)
+    }
+
+    /** AT+EPBSEH="<gsm8hex>","<umts8hex>","<lte0..2>","<nr0..n>"（与 EngineerMode setBandModeNR 一致）。 */
+    fun epbsehCommand(gsm: Long, umts: Long, lteChunks: List<Long>, nrChunks: List<Long>): String {
+        val lte = lteChunks.take(3).let { list ->
+            list + List((3 - list.size).coerceAtLeast(0)) { 0L }
+        }
+        val lteHex = lte.joinToString("") { hex8(it) }
+        val nrHex = nrChunks.joinToString("") { hex8(it) }
+        return "AT+EPBSEH=\"${hex8(gsm)}\",\"${hex8(umts)}\",\"$lteHex\",\"$nrHex\""
+    }
+
+    private fun hex8(v: Long): String = String.format(java.util.Locale.US, "%08x", v and 0xFFFFFFFFL)
+}
+
+/**
+ * Qualcomm QMI（QRTR）频段控制辅助：解析 `qcom-nas-ctl` 的 key=value 输出与位图掩码（纯函数，便于单测）。
+ *
+ * 掩码规则（与 QMI NAS TLV 一致）：bit(band-1) 置 1 表示启用该频段；
+ *  - LTE 低 8 字节：B1..B64
+ *  - LTE 扩展 32 字节：B1..B256（同样按 band-1 置位）
+ *  - NR 64 字节：n1..n512（SA / NSA 各自一份）
+ */
+object QcomMasks {
+
+    data class State(
+        val rat: Int,
+        val legacy: ByteArray,
+        val lte: Set<Int>,
+        val extLte: Set<Int>,
+        val nrSa: Set<Int>,
+        val nrNsa: Set<Int>,
+        val nrMode: Int,
+    )
+
+    data class Hardware(
+        val legacy: ByteArray?,
+        val lte: Set<Int>,
+        val nr: Set<Int>,
+    )
+
+    /** 解析辅助程序输出的 `KEY=VALUE` 行与无值标志行（如 `OK`），同名取最后一行。 */
+    fun parseCtlOutput(out: String): Map<String, String> {
+        val map = LinkedHashMap<String, String>()
+        for (raw in out.lines()) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            val idx = line.indexOf('=')
+            if (idx > 0) {
+                map[line.substring(0, idx).trim()] = line.substring(idx + 1).trim()
+            } else if (line.all { it.isLetterOrDigit() || it == '_' }) {
+                map[line] = ""
+            }
+        }
+        return map
+    }
+
+    fun decodeHex(hex: String?, expectedBytes: Int): ByteArray? {
+        val s = hex?.trim() ?: return null
+        if (s.length != expectedBytes * 2) return null
+        val out = ByteArray(expectedBytes)
+        for (i in 0 until expectedBytes) {
+            val hi = Character.digit(s[i * 2], 16)
+            val lo = Character.digit(s[i * 2 + 1], 16)
+            if (hi < 0 || lo < 0) return null
+            out[i] = ((hi shl 4) or lo).toByte()
+        }
+        return out
+    }
+
+    /** 按 bit(band-1) 解析位图掩码为频段集合（band 从 1 开始，最多 maxBand）。 */
+    fun bandsFromMask(bytes: ByteArray, maxBand: Int = bytes.size * 8): Set<Int> {
+        val out = sortedSetOf<Int>()
+        val limit = minOf(maxBand, bytes.size * 8)
+        for (band in 1..limit) {
+            val idx = (band - 1) / 8
+            val bit = (band - 1) % 8
+            if (((bytes[idx].toInt() ushr bit) and 1) == 1) out += band
+        }
+        return out
+    }
+
+    /** 解析 `qcom-nas-ctl get` 输出；缺少 OK 或字段不合法返回 null。 */
+    fun parseState(out: String): State? {
+        val m = parseCtlOutput(out)
+        if (!m.containsKey("OK")) return null
+        val lte = decodeHex(m["LTE"], 8) ?: return null
+        val ext = decodeHex(m["EXTLTE"], 32) ?: return null
+        val sa = decodeHex(m["NRSA"], 64) ?: return null
+        val nsa = decodeHex(m["NRNSA"], 64) ?: return null
+        val legacy = decodeHex(m["LEGACY"], 8) ?: ByteArray(8)
+        val ratBytes = decodeHex(m["RAT"], 2)
+        val rat = if (ratBytes != null) {
+            (ratBytes[0].toInt() and 0xFF) or ((ratBytes[1].toInt() and 0xFF) shl 8)
+        } else 0
+        val nrMode = m["NRMODE"]?.toIntOrNull() ?: -1
+        return State(
+            rat = rat,
+            legacy = legacy,
+            lte = bandsFromMask(lte, 64),
+            extLte = bandsFromMask(ext, 256),
+            nrSa = bandsFromMask(sa, 512),
+            nrNsa = bandsFromMask(nsa, 512),
+            nrMode = nrMode,
+        )
+    }
+
+    /** 解析 `qcom-nas-ctl hardware` 输出；缺少 OK 或字段不合法返回 null。 */
+    fun parseHardware(out: String): Hardware? {
+        val m = parseCtlOutput(out)
+        if (!m.containsKey("OK")) return null
+        val lte = decodeHex(m["HWLTE"], 32) ?: return null
+        val nr = decodeHex(m["HWNR"], 64) ?: return null
+        val legacy = decodeHex(m["HWLEGACY"], 8)
+        return Hardware(
+            legacy = legacy,
+            lte = bandsFromMask(lte, 256),
+            nr = bandsFromMask(nr, 512),
+        )
     }
 }
 
@@ -179,8 +396,8 @@ object AtProtocol {
 object AtPortDiscovery {
     private const val LS_CMD =
         "ls -1d /dev/at* /dev/smd* /dev/ttyHS* /dev/ttyGS* /dev/ttyC* /dev/ttyMT* /dev/ccci_uart* " +
-            "/dev/umts_at* /dev/radio_at* /dev/ttyS* /dev/ttyACM* /dev/ttyUSB* /dev/hsu* " +
-            "/dev/ttyWWAN* /dev/serial/by-path/* /dev/serial/by-id/* 2>/dev/null"
+            "/dev/umts_at* /dev/radio_at* /dev/radio/ptty* /dev/radio/atci* /dev/radio/at* /dev/ttyS* " +
+            "/dev/ttyACM* /dev/ttyUSB* /dev/hsu* /dev/ttyWWAN* /dev/serial/by-path/* /dev/serial/by-id/* 2>/dev/null"
 
     fun parse(output: String): List<String> = output.lineSequence()
         .map { it.trim() }
@@ -198,24 +415,30 @@ object AtPortDiscovery {
     /** 这些节点更可能不是 115200；波特率兜底只扫它们，控制探测耗时。 */
     fun isLikelyAtNode(path: String): Boolean = listOf(
         "/dev/at", "/dev/smd", "/dev/ttyHS", "/dev/ttyGS", "/dev/ttyC", "/dev/ttyMT", "/dev/ccci",
-        "/dev/umts_at", "/dev/radio_at", "/dev/ttyACM", "/dev/ttyUSB", "/dev/ttyWWAN", "/dev/serial/",
+        "/dev/umts_at", "/dev/radio_at", "/dev/radio/", "/dev/ttyACM", "/dev/ttyUSB", "/dev/ttyWWAN", "/dev/serial/",
     ).any { path.startsWith(it) } || path.contains("uart", true) || path.contains("hsu", true)
 }
 
 /** AT 探针的波特率顺序：首项 115200 为默认；其余仅在首轮无结果时用于高概率串口。 */
 private val BAUD_CANDIDATES = intArrayOf(115200, 921600, 460800, 230400, 57600, 9600)
 
+/** root 专用的 MediaTek ATCI 套接字：由 AtciBridge 通过 app_process 在 root 进程里连接。 */
+private const val RILD_ATCI = "@rild-atci"
+
 /**
  * AT 通道后端 —— 最通用的跨厂商频段锁定入口。
  *
  * 走的是"从特权 shell（root 或 Shizuku ADB）打开串口 -> 配置 raw/波特率 -> 发 AT -> 读回显"这条链路，
- * 自动探测并识别四种命令族：
+ * 自动探测并识别五种命令族：
  *  - Quectel 新式  AT+QNWPREFCFG="lte_band"/"nr5g_band"/"nsa_nr5g_band"（按固件实际支持的子命令读写，支持回读校验）
  *  - Quectel 老式  AT+QCFG="band",0,<lte hex>,<lte hex>
  *  - 华为 Balong    AT^SYSCFGEX="03",3FFFFFFF,1,2,<lte mask>,,（仅 LTE 频段掩码）
  *  - 展锐 Unisoc    AT+SPLBAND=1,…（LTE）/ AT+SPLBAND=2,…（NR）（支持 NR 回读校验）
+ *  - 联发科 MTK     AT+EPBSE=<gsm>,<umts>,<lte 区块…> / AT+EPBSEH="<gsm>","<umts>","<lte 区块>","<NR 区块>"
+ *                   （EM BandSelect 同款：32 位区块位图，支持 LTE/NR 回读校验，恢复时回写探测基线）
  *
- * 识别增强：除固定候选外动态枚举 /dev 串口；115200 无回显时对高概率串口尝试常用波特率；
+ * 识别增强：除固定候选外动态枚举 /dev 串口（含 /dev/radio/ptty*、/dev/radio/atci* 与 MTK ttyMT*）；
+ * 115200 无回显时对高概率串口尝试常用波特率；root 下额外尝试 MediaTek 的 rild-atci 套接字（经 root 桥）。
  * 每次 probe 都会清空旧状态，避免以过期的串口/命令族缓存去写当前设备。
  */
 class AtBackend(private val dev: DeviceProfile) : BandBackend {
@@ -231,10 +454,17 @@ class AtBackend(private val dev: DeviceProfile) : BandBackend {
     private var qNr = false
     private var qNsa = false
 
+    /** MTK EPBSEH 是否可用（决定能否锁 NR，以及写频走 EPBSEH 还是 EPBSE）。 */
+    private var mtkHasNr = false
+    /** 探测时读到的原始频段配置，作为「恢复运营商默认」的回写目标。 */
+    private var mtkBaseline: MtkMasks.Epbseh? = null
+
     val nodePath: String? get() = node
     val profileLabel: String get() = profile?.label ?: "未识别命令族"
     val supportsNrLock: Boolean get() =
-        (profile == AtProfile.QUECTEL_NEW && (qNr || qNsa)) || profile == AtProfile.UNISOC
+        (profile == AtProfile.QUECTEL_NEW && (qNr || qNsa)) ||
+            profile == AtProfile.UNISOC ||
+            (profile == AtProfile.MTK && mtkHasNr)
 
     /** 清空探测状态；特权变化 / 手动刷新诊断时调用，强制重新识别串口与命令族。 */
     fun reset() {
@@ -244,6 +474,8 @@ class AtBackend(private val dev: DeviceProfile) : BandBackend {
         qLte = false
         qNr = false
         qNsa = false
+        mtkHasNr = false
+        mtkBaseline = null
     }
 
     private fun successText(cand: String, detected: AtProfile): String {
@@ -256,8 +488,14 @@ class AtBackend(private val dev: DeviceProfile) : BandBackend {
             AtProfile.QUECTEL_OLD -> "（仅 LTE 位图，不支持回读校验）"
             AtProfile.HUAWEI -> "（仅 LTE 频段掩码，不支持 NR 锁频）"
             AtProfile.UNISOC -> "（LTE/NR 掩码，NR 支持回读校验）"
+            AtProfile.MTK -> if (mtkHasNr) {
+                "（AT+EPBSE/EPBSEH，LTE+NR 掩码，支持回读校验）"
+            } else {
+                "（AT+EPBSE，仅 GSM/UMTS/LTE 掩码，支持回读校验）"
+            }
         }
-        return "$cand · ${baud} baud · AT 回显正常 · ${detected.label}$caps"
+        val route = if (cand == RILD_ATCI) "rild-atci 套接字（root 桥）" else "$cand · ${baud} baud"
+        return "$route · AT 回显正常 · ${detected.label}$caps"
     }
 
     override fun probe(): ProbeResult {
@@ -272,8 +510,9 @@ class AtBackend(private val dev: DeviceProfile) : BandBackend {
         }
         val fixed = dev.atCandidates()
         val dynamic = AtPortDiscovery.discover().filterNot { it in fixed }
-        val all = (fixed + dynamic).take(48)
-        val existing = all.filter { RootShell.exists(it) }
+        val atci = if (canUseAtci()) listOf(RILD_ATCI) else emptyList()
+        val all = (fixed + dynamic + atci).take(49)
+        val existing = all.filter { it == RILD_ATCI || RootShell.exists(it) }
         if (existing.isEmpty()) {
             lastProbe = "未找到可用 AT 串口节点（按 ${dev.vendorLabel()} 排序 + 动态枚举共 ${all.size} 个路径，均不存在）"
             return ProbeResult(false, lastProbe)
@@ -284,6 +523,24 @@ class AtBackend(private val dev: DeviceProfile) : BandBackend {
         // 第一轮：115200 是绝大多数蜂窝模组 AT 口的默认波特率，先快速扫一遍。
         for (cand in existing) {
             baud = 115200
+            if (cand == RILD_ATCI) {
+                // MediaTek rild-atci 套接字：通过 root 进程内的 app_process 桥接，不走 tty。
+                node = cand
+                val echo = send("AT", 1200)
+                if (!echo.contains("OK")) {
+                    notes += "rild-atci：root 桥无 AT 回显（套接字权限、槽位属性或 root 桥启动失败）"
+                    continue
+                }
+                sawEcho = true
+                val detected = detectProfile()
+                if (detected != null) {
+                    profile = detected
+                    lastProbe = successText(cand, detected)
+                    return ProbeResult(true, lastProbe)
+                }
+                notes += "rild-atci：AT 有回显，但未识别到已知锁频命令族"
+                continue
+            }
             // 先确认节点可被特权 shell 打开；打不开单独归因，不与“有回显但无命令族”混淆
             val open = RootShell.run("sh -c 'exec 3<>$cand 2>/dev/null && echo NODE_OPEN'", 3_000)
             if (!(open.out + open.err).contains("NODE_OPEN")) {
@@ -303,11 +560,11 @@ class AtBackend(private val dev: DeviceProfile) : BandBackend {
                 lastProbe = successText(cand, detected)
                 return ProbeResult(true, lastProbe)
             }
-            notes += "$cand：AT 有回显，但未识别到已知锁频命令族（Quectel / 华为 / 展锐）"
+            notes += "$cand：AT 有回显，但未识别到已知锁频命令族（Quectel / 华为 / 展锐 / MTK）"
         }
 
         // 第二轮：对高概率串口尝试其它常用波特率；只在首轮没有找到任何已知命令族时执行。
-        val retryNodes = existing.filter { AtPortDiscovery.isLikelyAtNode(it) }.take(10)
+        val retryNodes = existing.filter { it != RILD_ATCI && AtPortDiscovery.isLikelyAtNode(it) }.take(10)
         for (cand in retryNodes) {
             for (rate in BAUD_CANDIDATES.drop(1)) {
                 baud = rate
@@ -329,7 +586,8 @@ class AtBackend(private val dev: DeviceProfile) : BandBackend {
         reset()
         val dynamicNote = if (dynamic.isNotEmpty()) "，其中动态发现 ${dynamic.size} 个" else ""
         val head = if (sawEcho) {
-            "检测到 AT 回显，但未识别到已知锁频命令族（Quectel / 华为 / 展锐）；已拒绝盲写"
+            "检测到 AT 回显，但未识别到已知锁频命令族（Quectel / 华为 / 展锐 / MTK）；已拒绝盲写"
+
         } else {
             "找到 ${existing.size} 个候选串口节点$dynamicNote，但 115200 与备用波特率均无法完成 AT 通信"
         }
@@ -350,6 +608,12 @@ class AtBackend(private val dev: DeviceProfile) : BandBackend {
         qLte = false
         qNr = false
         qNsa = false
+        mtkHasNr = false
+        mtkBaseline = null
+        // MediaTek 设备优先查 EPBSE/EPBSEH；rild-atci 套接字只可能是 MTK，直接尝试它。
+        if (node == RILD_ATCI) return if (detectMtk() != null) AtProfile.MTK else null
+        val mediatek = dev.vendor == "mediatek"
+        if (mediatek && detectMtk() != null) return AtProfile.MTK
         val qLteResp = send("AT+QNWPREFCFG=\"lte_band\"?", 900)
         qLte = qLteResp.contains("QNWPREFCFG") && qLteResp.contains("lte_band")
         val qNrResp = send("AT+QNWPREFCFG=\"nr5g_band\"?", 900)
@@ -365,11 +629,73 @@ class AtBackend(private val dev: DeviceProfile) : BandBackend {
         val spl = send("AT+SPLBAND=3", 900)
         val spl2 = if (spl.contains("SPLBAND", true)) spl else send("AT+SPLBAND=0", 900)
         if (spl2.contains("SPLBAND", true) && !spl2.contains("ERROR")) return AtProfile.UNISOC
+        if (!mediatek && detectMtk() != null) return AtProfile.MTK
         return null
+    }
+
+    /**
+     * MTK 命令族识别（只读）：`AT+EPBSE?` 能解析出 GSM/UMTS/LTE 掩码即判定可用；
+     * 再查 `AT+EPBSEH?` 确认 NR 能力，并把当前配置记为恢复基线。
+     */
+    private fun detectMtk(): AtProfile? {
+        val bseResp = send("AT+EPBSE?", 900)
+        if (!bseResp.contains("+EPBSE:")) return null
+        val epbse = MtkMasks.parseEpbse(bseResp) ?: return null
+        val lte = epbse.drop(2)
+        if (lte.isEmpty()) return null
+        val hResp = send("AT+EPBSEH?", 900)
+        val h = if (hResp.contains("+EPBSEH:")) MtkMasks.parseEpbseh(hResp) else null
+        mtkHasNr = h != null
+        mtkBaseline = MtkMasks.Epbseh(
+            gsm = epbse[0],
+            umts = epbse[1],
+            lteChunks = lte,
+            nrChunks = h?.nrChunks ?: emptyList(),
+        )
+        return AtProfile.MTK
+    }
+
+    /** 读当前 MTK 频段配置（EPBSE 取完整 LTE 区块，EPBSEH 取 NR 区块）；失败返回 null。 */
+    private fun readMtkSnapshot(): MtkMasks.Epbseh? {
+        val epbse = MtkMasks.parseEpbse(send("AT+EPBSE?", 1200)) ?: return null
+        val lte = epbse.drop(2).takeIf { it.isNotEmpty() } ?: return null
+        var gsm = epbse[0]
+        var umts = epbse[1]
+        var nr = emptyList<Long>()
+        if (mtkHasNr) {
+            val h = MtkMasks.parseEpbseh(send("AT+EPBSEH?", 1200)) ?: return null
+            gsm = h.gsm
+            umts = h.umts
+            nr = h.nrChunks
+        }
+        return MtkMasks.Epbseh(gsm, umts, lte, nr)
+    }
+
+    /** 仅 root 且检测到 MediaTek rild-atci 套接字时启用（套接字由 ATCI 守护进程按 1 号卡槽提供）。 */
+    private fun canUseAtci(): Boolean {
+        if (!RootShell.isRoot()) return false
+        if (dev.vendor != "mediatek" && dev.vendor != "unknown") return false
+        if (!RootShell.exists("/dev/socket/rild-atci")) return false
+        val sim = dev.prop("persist.vendor.service.atci.sim")
+        return sim.isEmpty() || sim == "0"
+    }
+
+    /** 通过 app_process 在 root 进程里运行 AtciBridge，连接 /dev/socket/rild-atci。 */
+    private fun sendAtci(cmd: String, waitMs: Int): String {
+        val apk = dev.apkPath
+        if (apk.isBlank()) return ""
+        val encoded = android.util.Base64.encodeToString(cmd.toByteArray(Charsets.ISO_8859_1), android.util.Base64.NO_WRAP)
+        val quoted = apk.replace("'", "'\\''")
+        val r = RootShell.run(
+            "CLASSPATH='$quoted' app_process /system/bin io.bandpilot.app.core.AtciBridge $encoded",
+            waitMs + 7_000L,
+        )
+        return r.out
     }
 
     private fun send(cmd: String, waitMs: Int): String {
         val n = node ?: return ""
+        if (n == RILD_ATCI) return sendAtci(cmd, waitMs)
         // 只使用双引号，避免与外层单引号冲突
         val script = buildString {
             append("exec 3<>").append(n).append("; ")
@@ -418,6 +744,7 @@ class AtBackend(private val dev: DeviceProfile) : BandBackend {
                 setCmd("AT^SYSCFGEX=\"03\",3FFFFFFF,1,2,${Arfcn.maskHex(lte)},,", 1500, log)
             }
             AtProfile.UNISOC -> applyUnisoc(lte, nr, log)
+            AtProfile.MTK -> applyMtk(lte, nr, log)
             null -> false
         }
         return if (ok) OpResult(true, log.toString().trim())
@@ -484,6 +811,40 @@ class AtBackend(private val dev: DeviceProfile) : BandBackend {
         return allOk
     }
 
+    /**
+     * MTK 写入：有 NR 能力时按 EngineerMode 的做法统一走 AT+EPBSEH（同时带 GSM/UMTS/LTE/NR 四组掩码，
+     * 未指定的制式沿用探测时读到的原值，不额外收窄）；仅 LTE 固件走 AT+EPBSE 多字段十进制格式。
+     */
+    private fun applyMtk(lte: Set<Int>, nr: Set<Int>, log: StringBuilder): Boolean {
+        val base = mtkBaseline
+        if (base == null) {
+            log.append("× 未保留 MTK 原始配置基线，已拒绝写入（请重新探测）\n")
+            return false
+        }
+        if (nr.isNotEmpty() && !mtkHasNr) {
+            log.append("× 该 MTK 固件不支持 AT+EPBSEH，无法锁定 NR 频段\n")
+            return false
+        }
+        val targetLte = if (lte.isNotEmpty()) {
+            MtkMasks.chunksForBands(lte, base.lteChunks.size) ?: run {
+                log.append("× LTE 频段集合 ${lte.sorted()} 含非法或超范围频段，已拒绝写入\n")
+                return false
+            }
+        } else base.lteChunks
+        val targetNr = if (nr.isNotEmpty()) {
+            MtkMasks.chunksForBands(nr, base.nrChunks.size) ?: run {
+                log.append("× NR 频段集合 ${nr.sorted()} 含非法或超范围频段，已拒绝写入\n")
+                return false
+            }
+        } else base.nrChunks
+        val cmd = if (mtkHasNr) {
+            MtkMasks.epbsehCommand(base.gsm, base.umts, targetLte, targetNr)
+        } else {
+            MtkMasks.epbseCommand(base.gsm, base.umts, targetLte)
+        }
+        return setCmd(cmd, 1500, log)
+    }
+
     override fun clear(): OpResult {
         if (node == null || profile == null) return OpResult(false, "AT 通道未初始化")
         val log = StringBuilder()
@@ -505,6 +866,19 @@ class AtBackend(private val dev: DeviceProfile) : BandBackend {
                 val lte = setCmd("AT+SPLBAND=1,0,0,0,0,0,0", 1500, log)
                 val nr = setCmd("AT+SPLBAND=2,0,0,0,0", 1500, log)
                 ok = lte || nr
+            }
+            AtProfile.MTK -> {
+                val base = mtkBaseline
+                if (base == null) {
+                    log.append("× 未保留 MTK 原始配置基线，无法恢复（请重新探测）\n")
+                } else {
+                    val cmd = if (mtkHasNr) {
+                        MtkMasks.epbsehCommand(base.gsm, base.umts, base.lteChunks, base.nrChunks)
+                    } else {
+                        MtkMasks.epbseCommand(base.gsm, base.umts, base.lteChunks)
+                    }
+                    ok = setCmd(cmd, 1500, log)
+                }
             }
             null -> {}
         }
@@ -554,6 +928,19 @@ class AtBackend(private val dev: DeviceProfile) : BandBackend {
                     }
                 }
             }
+            AtProfile.MTK -> {
+                val snap = readMtkSnapshot()
+                if (snap != null) {
+                    if (lte.isNotEmpty()) {
+                        checked++
+                        if (MtkMasks.bandsFromChunks(snap.lteChunks) != lte) all = false
+                    }
+                    if (nr.isNotEmpty() && mtkHasNr) {
+                        checked++
+                        if (MtkMasks.bandsFromChunks(snap.nrChunks) != nr) all = false
+                    }
+                }
+            }
             AtProfile.QUECTEL_OLD -> return null
             null -> return null
         }
@@ -586,6 +973,15 @@ class AtBackend(private val dev: DeviceProfile) : BandBackend {
                 val all = fdd + tdd
                 if (all.isEmpty()) "NR 自动(全频段)" else "NR " + all.sorted().joinToString("/") { "n$it" }
             }
+            AtProfile.MTK -> {
+                val snap = readMtkSnapshot() ?: return ""
+                val l = MtkMasks.bandsFromChunks(snap.lteChunks)
+                if (!mtkHasNr) {
+                    "LTE " + if (l.isEmpty()) "自动(全频段)" else l.sorted().joinToString("/") { "B$it" }
+                } else {
+                    AtProtocol.describeState(l, MtkMasks.bandsFromChunks(snap.nrChunks))
+                }
+            }
             null -> ""
         }
     }
@@ -609,6 +1005,15 @@ class AtBackend(private val dev: DeviceProfile) : BandBackend {
                 val g = AtProtocol.parseSplband(send("AT+SPLBAND=3", 1200)) ?: return null
                 g.first == 0 && g.second == 0
             }
+            AtProfile.MTK -> {
+                val base = mtkBaseline ?: return null
+                val snap = readMtkSnapshot() ?: return null
+                var same = MtkMasks.bandsFromChunks(snap.lteChunks) == MtkMasks.bandsFromChunks(base.lteChunks)
+                if (mtkHasNr) {
+                    same = same && MtkMasks.bandsFromChunks(snap.nrChunks) == MtkMasks.bandsFromChunks(base.nrChunks)
+                }
+                same
+            }
             AtProfile.QUECTEL_OLD -> null
             null -> null
         }
@@ -631,6 +1036,13 @@ class AtBackend(private val dev: DeviceProfile) : BandBackend {
                 out += AtProtocol.cleanAtLines(send("AT+SPLBAND=3", 1100)).filter { it.contains("SPLBAND", true) }.take(2)
                 out += AtProtocol.cleanAtLines(send("AT+CGREG?", 900)).filter { it.startsWith("+CGREG") }.take(2)
             }
+            AtProfile.MTK -> {
+                out += AtProtocol.cleanAtLines(send("AT+EPBSE?", 1100)).filter { it.contains("EPBSE", true) }.take(2)
+                if (mtkHasNr) {
+                    out += AtProtocol.cleanAtLines(send("AT+EPBSEH?", 1100)).filter { it.contains("EPBSEH", true) }.take(2)
+                }
+                out += AtProtocol.cleanAtLines(send("AT+CEREG?", 900)).filter { it.startsWith("+CEREG") }.take(2)
+            }
             null -> {}
         }
         return out.map { it.take(300) }.distinct().take(8)
@@ -638,6 +1050,225 @@ class AtBackend(private val dev: DeviceProfile) : BandBackend {
 
     companion object {
         fun parseBandSet(resp: String, key: String): Set<Int>? = AtProtocol.parseBandSet(resp, key)
+    }
+}
+
+/**
+ * Qualcomm QMI 频段通道（QRTR）—— 小米/红米等骁龙机型的频段级锁频入口。
+ *
+ * 通过随 APK 附带的 arm64 小工具 `qcom-nas-ctl`（源码见 app/src/main/cpp/qcom_nas_ctl.c）
+ * 以 root 身份经 AF_QIPCRTR 直连 modem 的 QMI NAS / DMS 服务：
+ *  - 读取当前 RAT / LTE（低 64 + 扩展） / NR-SA / NR-NSA 频段掩码；
+ *  - 写入频段掩码（TLV 0x15/0x24 写 LTE；NR 新固件走 0x2F/0x30 独立掩码，旧固件如 SM8250 只认 0x2B 合并掩码，任一成功即可），秒级生效、无需重启 modem；
+ *  - 恢复时把 LTE / NR 写回 DMS 上报的硬件支持全频段（等价「自动选网」）。
+ * 需要 root（Shizuku 的 shell 身份通常无法直连 QRTR）；探测为纯只读（DMS GET_BANDS + NAS GET）。
+ */
+class QualcommQmiBackend(private val dev: DeviceProfile) : BandBackend {
+
+    override val id = "qcom"
+    override val title = "Qualcomm QMI 频段通道（QRTR）"
+
+    private val sim = 1
+    private var lastProbe = "未探测"
+    private var helperPath: String? = null
+    private var helperError = "辅助程序未释放"
+    private var hwLte: Set<Int> = emptySet()
+    private var hwNr: Set<Int> = emptySet()
+    private var hwReady = false
+
+    val profileLabel: String get() = "QMI NAS · SIM$sim"
+    val supportsNrLock: Boolean get() = true
+
+    /** 探测成功后返回 DMS 上报的硬件支持频段（LTE to NR）；未探测或失败返回 null。 */
+    fun supportedBands(): Pair<Set<Int>, Set<Int>>? =
+        if (hwReady) hwLte to hwNr else null
+
+    /** 特权状态变化 / 手动刷新诊断时清理探测缓存。 */
+    fun reset() {
+        helperPath = null
+        helperError = "辅助程序未释放"
+        hwLte = emptySet()
+        hwNr = emptySet()
+        hwReady = false
+    }
+
+    private fun isExecFailure(r: ShellResult): Boolean {
+        if (r.code == 126 || r.code == 127) return true
+        val err = r.err.lowercase()
+        return err.contains("permission denied") || err.contains("can't execute") ||
+            err.contains("not found") || err.contains("inaccessible")
+    }
+
+    private fun execCtl(args: String, timeoutMs: Long = 12_000): ShellResult {
+        var primary = helperPath
+        if (primary == null) {
+            primary = dev.installAssetExecutable("qcom-nas-ctl")
+            if (primary != null) helperPath = primary
+        }
+        if (primary == null) {
+            helperError = "无法从 APK 释放 qcom-nas-ctl 辅助程序"
+            return ShellResult(-1, "", helperError)
+        }
+        val r = RootShell.run("'$primary' $args", timeoutMs)
+        if (isExecFailure(r) && primary != TMP_HELPER) {
+            // 个别 SELinux 策略禁止执行应用私有目录，退回 /data/local/tmp 再试一次
+            val cp = RootShell.run("cp '$primary' $TMP_HELPER && chmod 755 $TMP_HELPER", 5_000)
+            if (cp.ok) {
+                helperPath = TMP_HELPER
+                return RootShell.run("'$TMP_HELPER' $args", timeoutMs)
+            }
+        }
+        return r
+    }
+
+    private fun firstLine(r: ShellResult): String =
+        (r.err + "\n" + r.out).lineSequence().map { it.trim() }
+            .firstOrNull { it.isNotBlank() && it != "OK" } ?: "exit=${r.code}"
+
+    override fun probe(): ProbeResult {
+        reset()
+        if (dev.vendor != "qualcomm") {
+            lastProbe = "非 Qualcomm 平台（当前 ${dev.vendorLabel()}），不启用 QMI 通道"
+            return ProbeResult(false, lastProbe)
+        }
+        if (!RootShell.isRoot()) {
+            lastProbe = "Qualcomm QMI 通道需要 root 授权（Shizuku 的 ADB 身份通常无法直连 QRTR；授权后点「刷新诊断」重试）"
+            return ProbeResult(false, lastProbe)
+        }
+        val hwRes = execCtl("hardware")
+        val hw = QcomMasks.parseHardware(hwRes.out)
+        if (!hwRes.ok || hw == null) {
+            lastProbe = "Qualcomm QRTR 硬件能力查询失败：${firstLine(hwRes)}"
+            return ProbeResult(false, lastProbe)
+        }
+        val stRes = execCtl("get $sim")
+        val st = QcomMasks.parseState(stRes.out)
+        if (!stRes.ok || st == null) {
+            lastProbe = "Qualcomm QMI NAS 状态查询失败：${firstLine(stRes)}"
+            return ProbeResult(false, lastProbe)
+        }
+        hwLte = hw.lte
+        hwNr = hw.nr
+        hwReady = true
+        lastProbe = "Qualcomm QMI NAS（QRTR · SIM$sim）· 硬件支持 LTE ${fmtBands(hwLte, "B")} · NR ${fmtBands(hwNr, "n")} · " +
+            "当前 ${describeState(st)} · 即时生效，支持回读校验"
+        return ProbeResult(true, lastProbe)
+    }
+
+    private fun fmtBands(set: Set<Int>, prefix: String): String =
+        if (set.isEmpty()) "无" else set.sorted().joinToString("/") { "$prefix$it" }
+
+    /** 实际生效的 LTE 掩码：硬件含 B65+ 时用 32 字节扩展掩码（写入时也走 0x24），否则用低 8 字节（0x15）。 */
+    private fun effectiveLte(st: QcomMasks.State): Set<Int> =
+        if (hwLte.any { it > 64 }) st.extLte else st.lte
+
+    private fun describeState(st: QcomMasks.State): String {
+        fun fmt(set: Set<Int>, hw: Set<Int>, prefix: String): String = when {
+            set.isEmpty() -> "无"
+            hw.isNotEmpty() && set.containsAll(hw) -> "自动(全频段)"
+            else -> set.sorted().joinToString("/") { "$prefix$it" }
+        }
+        val lteDesc = fmt(effectiveLte(st), hwLte, "B")
+        val nrDesc = if (st.nrSa == st.nrNsa) {
+            fmt(st.nrSa, hwNr, "n")
+        } else {
+            "SA " + fmt(st.nrSa, hwNr, "n") + " / NSA " + fmt(st.nrNsa, hwNr, "n")
+        }
+        return "LTE $lteDesc · NR $nrDesc"
+    }
+
+    private fun errText(map: Map<String, String>, r: ShellResult): String = when (map["ERR"]) {
+        "nas_open" -> "无法连接 Qualcomm NAS 服务（QRTR 发现或 SIM 绑定失败）"
+        "hardware_query" -> "读取硬件支持频段失败（DMS 无响应）"
+        "unsupported_lte" -> "LTE 频段超出本机硬件支持"
+        "unsupported_nr" -> "NR 频段超出本机硬件支持"
+        "lte_set_failed" -> "modem 拒绝 LTE 频段写入"
+        "nr_set_failed" -> "modem 拒绝 NR 频段写入"
+        "legacy_reset_failed" -> "modem 拒绝恢复 GSM/WCDMA 掩码"
+        "lte_reset_failed" -> "modem 拒绝恢复 LTE 掩码"
+        "nr_reset_failed" -> "modem 拒绝恢复 NR 掩码"
+        "state_query" -> "读取当前频段状态失败"
+        "empty_target" -> "未指定任何频段"
+        "invalid_lte", "invalid_nr" -> "频段参数不合法"
+        else -> firstLine(r)
+    }
+
+    override fun apply(lte: Set<Int>, nr: Set<Int>): OpResult {
+        if (lte.isEmpty() && nr.isEmpty()) return OpResult(false, "未指定任何频段")
+        if (hwReady) {
+            val badLte = lte.filter { it !in hwLte }
+            if (badLte.isNotEmpty()) {
+                return OpResult(false, "LTE 频段 ${fmtBands(badLte.toSet(), "B")} 超出本机硬件支持（支持 ${fmtBands(hwLte, "B")}）→ 已拒绝写入")
+            }
+            val badNr = nr.filter { it !in hwNr }
+            if (badNr.isNotEmpty()) {
+                return OpResult(false, "NR 频段 ${fmtBands(badNr.toSet(), "n")} 超出本机硬件支持（支持 ${fmtBands(hwNr, "n")}）→ 已拒绝写入")
+            }
+        }
+        val lteArg = if (lte.isEmpty()) "-" else lte.sorted().joinToString(",")
+        val nrArg = if (nr.isEmpty()) "-" else nr.sorted().joinToString(",")
+        val r = execCtl("set $sim $lteArg $nrArg", 20_000)
+        val map = QcomMasks.parseCtlOutput(r.out)
+        if (!r.ok || map.containsKey("ERR") || !map.containsKey("OK")) {
+            return OpResult(false, "Qualcomm QMI 写入未成功：${errText(map, r)}")
+        }
+        val detail = buildString {
+            append("Qualcomm QMI（SIM$sim）写入成功（QMI NAS 即时生效）")
+            if (lte.isNotEmpty()) append("\n  LTE 掩码：").append(fmtBands(lte, "B"))
+            if (nr.isNotEmpty()) append("\n  NR 掩码：").append(fmtBands(nr, "n")).append("（SA + NSA 同步写入）")
+            if (map.containsKey("WARN")) append("\n  旧版 NR 合并掩码 TLV 被 modem 拒绝，已使用 SA/NSA 独立掩码")
+        }
+        return OpResult(true, detail)
+    }
+
+    override fun clear(): OpResult {
+        val r = execCtl("reset $sim", 20_000)
+        val map = QcomMasks.parseCtlOutput(r.out)
+        if (!r.ok || map.containsKey("ERR") || !map.containsKey("OK")) {
+            return OpResult(false, "Qualcomm QMI 恢复默认失败：${errText(map, r)}")
+        }
+        val detail = buildString {
+            append("Qualcomm QMI（SIM$sim）已恢复硬件支持的全部频段")
+            if (hwReady) append("（LTE ${fmtBands(hwLte, "B")} · NR ${fmtBands(hwNr, "n")}）")
+            if (map.containsKey("WARN")) append("\n  旧版 NR 合并掩码 TLV 被 modem 拒绝，已使用 SA/NSA 独立掩码")
+        }
+        return OpResult(true, detail)
+    }
+
+    override fun verify(lte: Set<Int>, nr: Set<Int>): Boolean? {
+        val r = execCtl("get $sim", 10_000)
+        val st = QcomMasks.parseState(r.out) ?: return null
+        var checked = 0
+        var all = true
+        if (lte.isNotEmpty()) {
+            checked++
+            val got = if (lte.any { it > 64 }) st.extLte else st.lte
+            if (got != lte) all = false
+        }
+        if (nr.isNotEmpty()) {
+            checked++
+            if (st.nrSa != nr || st.nrNsa != nr) all = false
+        }
+        return if (checked == 0) null else all
+    }
+
+    override fun readCurrent(): String {
+        val r = execCtl("get $sim", 10_000)
+        val st = QcomMasks.parseState(r.out) ?: return ""
+        return "SIM$sim · ${describeState(st)}"
+    }
+
+    override fun verifyRestored(): Boolean? {
+        if (!hwReady) return null
+        val r = execCtl("get $sim", 10_000)
+        val st = QcomMasks.parseState(r.out) ?: return null
+        val lteOk = effectiveLte(st) == hwLte
+        val nrOk = st.nrSa == hwNr && st.nrNsa == hwNr
+        return lteOk && nrOk
+    }
+
+    companion object {
+        private const val TMP_HELPER = "/data/local/tmp/bandpilot_qcom_nas_ctl"
     }
 }
 
@@ -744,7 +1375,9 @@ class ModeBackend : BandBackend {
  */
 class BackendRegistry(private val dev: DeviceProfile) {
     val atBackend: AtBackend = AtBackend(dev)
-    val backends: List<BandBackend> = listOf(atBackend, ModeBackend())
+    val qcomBackend: QualcommQmiBackend = QualcommQmiBackend(dev)
+    private val modeBackend: ModeBackend = ModeBackend()
+    val backends: List<BandBackend> = listOf(atBackend, qcomBackend, modeBackend)
 
     private var cachedProbes: Map<String, ProbeResult>? = null
     private var cachedPrivilege: String? = null
@@ -752,6 +1385,8 @@ class BackendRegistry(private val dev: DeviceProfile) {
     /**
      * 探测结果按「特权通道状态」缓存：Shizuku 授权成功后 privilegeLabel 变化会立即重探，
      * 用户点「刷新诊断」时调用 invalidate() 也会强制重新枚举串口/波特率与命令族。
+     *
+     * 顺序：先探 Qualcomm QMI（纯 QMI，不碰串口）；可用时跳过耗时的 AT 串口枚举。
      */
     val probes: Map<String, ProbeResult>
         get() {
@@ -759,9 +1394,19 @@ class BackendRegistry(private val dev: DeviceProfile) {
             val hit = cachedProbes
             if (hit != null && cachedPrivilege == privilege) return hit
             atBackend.reset()
-            val fresh = backends.associate {
-                it.id to runCatching { it.probe() }.getOrElse { e -> ProbeResult(false, e.message ?: "probe 异常") }
+            qcomBackend.reset()
+            val fresh = LinkedHashMap<String, ProbeResult>()
+            val qcomProbe = runCatching { qcomBackend.probe() }
+                .getOrElse { e -> ProbeResult(false, e.message ?: "probe 异常") }
+            fresh[qcomBackend.id] = qcomProbe
+            fresh[atBackend.id] = if (qcomProbe.available) {
+                ProbeResult(false, "已启用 Qualcomm QMI 通道（QRTR 即时生效），跳过 AT 串口探测")
+            } else {
+                runCatching { atBackend.probe() }
+                    .getOrElse { e -> ProbeResult(false, e.message ?: "probe 异常") }
             }
+            fresh[modeBackend.id] = runCatching { modeBackend.probe() }
+                .getOrElse { e -> ProbeResult(false, e.message ?: "probe 异常") }
             cachedProbes = fresh
             cachedPrivilege = privilege
             return fresh
@@ -771,14 +1416,16 @@ class BackendRegistry(private val dev: DeviceProfile) {
         cachedProbes = null
         cachedPrivilege = null
         atBackend.reset()
+        qcomBackend.reset()
     }
 
     fun primary(): BandBackend? =
         backends.firstOrNull { probes[it.id]?.available == true && it.id != "mode" }
             ?: backends.firstOrNull { probes[it.id]?.available == true }
 
-    /** 本机是否具备「频段级」锁定能力（AT 通道）。 */
-    fun canLockBands(): Boolean = probes["at"]?.available == true
+    /** 本机是否具备「频段级」锁定能力（AT 串口或 Qualcomm QMI 通道）。 */
+    fun canLockBands(): Boolean =
+        probes["at"]?.available == true || probes["qcom"]?.available == true
 
     /** AT 直读服务小区（仅在 AT 通道可用时调用，IO 线程）。 */
     fun atServingRaw(): List<String> {

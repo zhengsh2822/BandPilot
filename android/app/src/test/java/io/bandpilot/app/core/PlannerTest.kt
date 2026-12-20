@@ -91,6 +91,38 @@ class PlannerTest {
     }
 
     @Test
+    fun hardwareFilterDropsUnsupportedBands() {
+        // 模拟小米 10（SM8250）：电信均衡方案含 n78 / n5，但基带硬件只支持 n1/n3/n41/n78/n79
+        val hwLte = setOf(1, 2, 3, 4, 5, 7, 8, 12, 17, 34, 38, 39, 40, 41)
+        val hwNr = setOf(1, 3, 41, 78, 79)
+        val p = engine.plan(
+            tables, carrier("ctcc"), emptyList(), LockStrategy.BALANCED,
+            supportedLte = hwLte, supportedNr = hwNr,
+        )
+        assertEquals("主频段 n78 应保留", 78, p.nrPrimary)
+        assertTrue("NR 锁定集合必须全部来自硬件支持集合", p.nrBands.all { it in hwNr })
+        assertFalse("硬件不支持的 n5 不应出现在方案中", p.nrBands.contains(5))
+        assertTrue("LTE 锚点应全部落在硬件支持集合内", p.lteBands.all { it in hwLte })
+        assertTrue("LTE 锚点应保留 B3", p.lteBands.contains(3))
+
+        // 仅支持 n78 时，原本的备选（n1/n5）都应被剔除，只剩 n78
+        val only78 = engine.plan(
+            tables, carrier("ctcc"), emptyList(), LockStrategy.BALANCED,
+            supportedLte = hwLte, supportedNr = setOf(78),
+        )
+        assertEquals("不支持的 NR 备选应全部被剔除", listOf(78), only78.nrBands)
+
+        // 若首选主频段本身不受支持（覆盖策略主选 n5），应自动改选硬件支持的频段而不是生成空方案
+        val cov = engine.plan(
+            tables, carrier("ctcc"), emptyList(), LockStrategy.COVERAGE,
+            supportedLte = hwLte, supportedNr = hwNr,
+        )
+        assertTrue("过滤后仍应有可执行方案", cov.hasTarget)
+        assertTrue("主频段必须来自硬件支持集合", cov.nrPrimary != null && cov.nrPrimary in hwNr)
+        assertTrue("NR 锁定集合全部来自硬件支持集合", cov.nrBands.all { it in hwNr })
+    }
+
+    @Test
     fun unknownCarrier_fallsBackToGenericPriors() {
         val p = engine.plan(tables, null, emptyList(), LockStrategy.BALANCED)
         assertTrue("未收录运营商也应有可执行方案", p.hasTarget)

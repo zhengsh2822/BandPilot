@@ -13,7 +13,7 @@ import java.util.Locale
  * 全局崩溃记录器。
  *
  * 目标：任何一次闪退都能在机器上留下可读的堆栈，而不是只能靠 adb logcat。
- * 落点：Android/data/io.bandpilot.app/files/crash.txt（应用专属外部目录，无需任何权限；
+ * 落点：Android/data/io.bandpilot.app.custom/files/crash.txt（应用专属外部目录，无需任何权限；
  * 若外部目录不可用则退回内部 filesDir）。文件按时间累加，超过 256KB 自动滚掉旧内容。
  */
 class BandPilotApp : Application() {
