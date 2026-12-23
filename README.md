@@ -19,7 +19,6 @@
 | 文件 | 位置 |
 | --- | --- |
 | 安装包 APK | [GitHub Releases · v1.3.2-custom](https://github.com/zhengsh2822/BandPilot/releases/tag/v1.3.2-custom)（`BandPilot_v1.3.2_release.apk`，3.33 MB，arm64-v8a，Android 10+） |
-| APK SHA-256 | `a1d929fa5018d908d715e943f6395cef7ab6d5a897de30ca1ac484e60e1f3c17` |
 | 安装说明 | [`docs/INSTALL.md`](docs/INSTALL.md) |
 | 通道能力矩阵 | [`docs/CAPABILITY_MATRIX.md`](docs/CAPABILITY_MATRIX.md) |
 

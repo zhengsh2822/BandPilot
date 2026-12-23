@@ -844,6 +844,7 @@ private fun RotatingSpinner(tint: Color) {
     FlIcon(FlIconKind.SPINNER, 21.dp, tint, modifier = Modifier.graphicsLayer { rotationZ = angle })
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LockStatusBanner(activity: MainActivity, colors: FlColors) {
     activity.uiVersion
@@ -986,12 +987,12 @@ private fun LockStatusBanner(activity: MainActivity, colors: FlColors) {
                 overflow = TextOverflow.Ellipsis,
             )
             if (chips.isNotEmpty() || softChip != null) {
-                Row(
-                    modifier = Modifier.padding(top = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    chips.forEachIndexed { i, c ->
-                        if (i > 0) Spacer(Modifier.width(4.dp))
+                    chips.forEach { c ->
                         FlChip(
                             text = c.first,
                             fg = c.second,
@@ -1008,7 +1009,9 @@ private fun LockStatusBanner(activity: MainActivity, colors: FlColors) {
                             color = colors.onPrimary.copy(alpha = 0.86f),
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(start = 4.dp),
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 4.dp),
                         )
                     }
                 }
@@ -1062,7 +1065,8 @@ private fun LockStatusBanner(activity: MainActivity, colors: FlColors) {
         }
         if (st != MainActivity.LockUiState.AUTO || metaMain.isNotBlank()) {
             val big = st == MainActivity.LockUiState.BAND_LOCKED
-            Column(horizontalAlignment = Alignment.End) {
+            // 固定右侧列宽 + 等宽计时数字，避免数字字宽变化挤压左侧内容导致卡片高度跳动
+            Column(modifier = Modifier.width(64.dp), horizontalAlignment = Alignment.End) {
                 if (st == MainActivity.LockUiState.BAND_LOCKED && rec != null) {
                     var nowMs by remember(rec.ts) { mutableLongStateOf(System.currentTimeMillis()) }
                     LaunchedEffect(rec.ts, st) {
@@ -1075,7 +1079,10 @@ private fun LockStatusBanner(activity: MainActivity, colors: FlColors) {
                         text = activity.fmtLockDuration(rec.ts, nowMs),
                         color = metaColor,
                         fontSize = 14.5.sp,
+                        fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        textAlign = TextAlign.End,
                     )
                 } else if (metaMain.isNotBlank()) {
                     Text(
@@ -1083,6 +1090,8 @@ private fun LockStatusBanner(activity: MainActivity, colors: FlColors) {
                         color = metaColor,
                         fontSize = if (big) 14.5.sp else 11.5.sp,
                         fontWeight = if (big) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        textAlign = TextAlign.End,
                     )
                 }
                 if (metaCap.isNotBlank()) {
@@ -1091,6 +1100,8 @@ private fun LockStatusBanner(activity: MainActivity, colors: FlColors) {
                         color = metaColor.copy(alpha = 0.72f),
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        textAlign = TextAlign.End,
                         modifier = Modifier.padding(top = 2.dp),
                     )
                 }
