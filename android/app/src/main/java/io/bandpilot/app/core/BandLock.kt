@@ -29,6 +29,13 @@ interface BandBackend {
     /** 恢复自动选网后再回读一次：null / true / false 含义同 verify。 */
     fun verifyRestored(): Boolean? = null
 
+    /**
+     * 回读当前生效的频段限制（用于启动/刷新同步锁定 UI）：
+     * 返回 (LTE 限制频段, NR 限制频段)，空集合表示该制式未限制，两个都空表示未锁定（全频段/探测基线）；
+     * null = 不支持回读或读取失败。
+     */
+    fun readRestrictedBands(): Pair<Set<Int>, Set<Int>>? = null
+
     /** 通过该通道直读服务小区原始信息（如 Quectel QENG），供「下发基站信息」补充展示。 */
     fun servingRaw(): List<String> = emptyList()
 }
@@ -222,6 +229,16 @@ object QcomMasks {
         val lte: Set<Int>,
         val nr: Set<Int>,
     )
+
+    /** 与 verifyRestored 同一未限制口径：LTE/NR 掩码等于硬件全集 = 未限制，否则返回被限制的集合。 */
+    fun restrictedBands(st: State, hwLte: Set<Int>, hwNr: Set<Int>): Pair<Set<Int>, Set<Int>>? {
+        if (hwLte.isEmpty()) return null
+        val effLte = if (hwLte.any { it > 64 }) st.extLte else st.lte
+        val lteOk = effLte == hwLte
+        val nrOk = st.nrSa == hwNr && st.nrNsa == hwNr
+        if (lteOk && nrOk) return emptySet<Int>() to emptySet()
+        return (if (lteOk) emptySet() else effLte) to (if (nrOk) emptySet() else st.nrSa)
+    }
 
     /** 解析辅助程序输出的 `KEY=VALUE` 行与无值标志行（如 `OK`），同名取最后一行。 */
     fun parseCtlOutput(out: String): Map<String, String> {
@@ -1019,6 +1036,45 @@ class AtBackend(private val dev: DeviceProfile) : BandBackend {
         }
     }
 
+    override fun readRestrictedBands(): Pair<Set<Int>, Set<Int>>? {
+        if (node == null || profile == null) return null
+        return when (profile) {
+            AtProfile.QUECTEL_NEW -> {
+                val l = if (qLte) {
+                    AtProtocol.parseBandSet(send("AT+QNWPREFCFG=\"lte_band\"?", 1200), "lte_band")
+                } else null
+                val key = quectelNrKey()
+                val n = if (key != null) {
+                    AtProtocol.parseBandSet(send("AT+QNWPREFCFG=\"$key\"?", 1200), key)
+                } else null
+                if (l == null && n == null) null else (l.orEmpty() to n.orEmpty())
+            }
+            AtProfile.HUAWEI -> {
+                val resp = send("AT^SYSCFGEX?", 1200)
+                when (AtProtocol.isSyscfgexAuto(resp)) {
+                    true -> emptySet<Int>() to emptySet()
+                    false -> AtProtocol.parseSyscfgexLteMask(resp)?.let { it to emptySet() }
+                    null -> null
+                }
+            }
+            AtProfile.MTK -> {
+                val base = mtkBaseline ?: return null
+                val snap = readMtkSnapshot() ?: return null
+                val l = MtkMasks.bandsFromChunks(snap.lteChunks)
+                val baseL = MtkMasks.bandsFromChunks(base.lteChunks)
+                if (!mtkHasNr) {
+                    if (l == baseL) emptySet<Int>() to emptySet() else l to emptySet()
+                } else {
+                    val n = MtkMasks.bandsFromChunks(snap.nrChunks)
+                    val baseN = MtkMasks.bandsFromChunks(base.nrChunks)
+                    if (l == baseL && n == baseN) emptySet<Int>() to emptySet() else l to n
+                }
+            }
+            // QUECTEL_OLD 无可靠位图回读；UNISOC 查询回显含位图与制式混合字段，暂不用于状态同步
+            AtProfile.QUECTEL_OLD, AtProfile.UNISOC, null -> null
+        }
+    }
+
     override fun servingRaw(): List<String> {
         if (node == null || profile == null) return emptyList()
         val out = ArrayList<String>()
@@ -1267,6 +1323,13 @@ class QualcommQmiBackend(private val dev: DeviceProfile) : BandBackend {
         return lteOk && nrOk
     }
 
+    override fun readRestrictedBands(): Pair<Set<Int>, Set<Int>>? {
+        if (!hwReady) return null
+        val r = execCtl("get $sim", 10_000)
+        val st = QcomMasks.parseState(r.out) ?: return null
+        return QcomMasks.restrictedBands(st, hwLte, hwNr)
+    }
+
     companion object {
         private const val TMP_HELPER = "/data/local/tmp/bandpilot_qcom_nas_ctl"
     }
@@ -1308,6 +1371,8 @@ class ModeBackend : BandBackend {
     }
 
     fun setPreferred(mode: Int, label: String): OpResult = setMode(mode, label)
+
+    fun currentModeValue(): Int? = rawMode().trim().toIntOrNull()
 
     /** 当前首选网络模式的原始值（先 mode，再 mode1 / mode2），用于诊断展示。 */
     fun rawMode(): String {
@@ -1376,7 +1441,7 @@ class ModeBackend : BandBackend {
 class BackendRegistry(private val dev: DeviceProfile) {
     val atBackend: AtBackend = AtBackend(dev)
     val qcomBackend: QualcommQmiBackend = QualcommQmiBackend(dev)
-    private val modeBackend: ModeBackend = ModeBackend()
+    val modeBackend: ModeBackend = ModeBackend()
     val backends: List<BandBackend> = listOf(atBackend, qcomBackend, modeBackend)
 
     private var cachedProbes: Map<String, ProbeResult>? = null

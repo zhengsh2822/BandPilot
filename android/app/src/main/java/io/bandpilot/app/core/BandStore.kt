@@ -42,6 +42,13 @@ class BandStore(ctx: Context) {
             sp.edit().putInt("liquid_glass", v.coerceIn(0, 2)).apply()
         }
 
+    /** 「主动扫描测速」进行中标记：立即 commit 落盘；若进程被杀/Activity 销毁残留 true，下次启动回读发现收窄则自动恢复。 */
+    var sweepInProgress: Boolean
+        get() = sp.getBoolean("sweep_in_progress", false)
+        set(v) {
+            sp.edit().putBoolean("sweep_in_progress", v).commit()
+        }
+
     fun loadMeasured(): MutableMap<String, Double> {
         val m = LinkedHashMap<String, Double>()
         val raw = sp.getString("measured", null) ?: return m

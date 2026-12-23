@@ -157,6 +157,24 @@ data class LockRecord(
     val note: String,
 )
 
+enum class LockSyncTarget { KEEP, AUTO, BAND_LOCKED }
+
+/** 锁定状态同步纯逻辑：以基带/通道回读的「限制集合」（空集合 = 该制式未限制）为准同步 UI。 */
+object LockStateSync {
+
+    fun target(current: String, restricted: Pair<Set<Int>, Set<Int>>?): LockSyncTarget {
+        if (current == "LOCKING" || current == "RESTORING") return LockSyncTarget.KEEP
+        if (restricted == null) return LockSyncTarget.KEEP
+        if (restricted.first.isNotEmpty() || restricted.second.isNotEmpty()) return LockSyncTarget.BAND_LOCKED
+        return if (current == "BAND_LOCKED") LockSyncTarget.AUTO else LockSyncTarget.KEEP
+    }
+
+    /** 上次扫描中途退出（sweepInProgress 仍为 true）且当前基带掩码被收窄 → 需要自动恢复全频段。 */
+    fun interruptedSweepNeedsRestore(sweepInProgress: Boolean, restricted: Pair<Set<Int>, Set<Int>>?): Boolean =
+        sweepInProgress && restricted != null &&
+            (restricted.first.isNotEmpty() || restricted.second.isNotEmpty())
+}
+
 data class CellSample(
     val rat: String,          // NR / LTE / WCDMA / GSM
     val band: Int?,           // null = 未能解析

@@ -35,6 +35,8 @@ import io.bandpilot.app.core.Engine
 import io.bandpilot.app.core.LockOutcome
 import io.bandpilot.app.core.LockPlan
 import io.bandpilot.app.core.LockRecord
+import io.bandpilot.app.core.LockStateSync
+import io.bandpilot.app.core.LockSyncTarget
 import io.bandpilot.app.core.LockStrategy
 import io.bandpilot.app.core.ProbeResult
 import io.bandpilot.app.core.QualcommQmiBackend
@@ -173,6 +175,10 @@ class MainActivity : AppCompatActivity() {
         val devSystem: String,
         val devVendor: String,
         val devVendorLabel: String,
+        val lockBackendId: String = "",
+        val lockBackendTitle: String = "",
+        val restricted: Pair<Set<Int>, Set<Int>>? = null,
+        val modeValue: Int? = null,
     )
 
     @Suppress("DEPRECATION")
@@ -575,6 +581,85 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * 用回读的通道掩码同步锁定 UI（返回值 = 是否需要触发中断扫描的自动恢复）。
+     * 只在非 LOCKING/RESTORING 时执行；基带未限制时才清掉残留的 BAND_LOCKED。
+     */
+    private fun applyLockReadSync(d: RefreshData): Boolean {
+        if (lockState == LockUiState.LOCKING || lockState == LockUiState.RESTORING) return false
+
+        if (store.sweepInProgress) {
+            store.sweepInProgress = false
+            if (LockStateSync.interruptedSweepNeedsRestore(true, d.restricted)) {
+                appendLog(
+                    "检测到上次扫描中途退出且频段仍被限制（LTE ${d.restricted?.first.orEmpty().sorted()} · NR ${d.restricted?.second.orEmpty().sorted()}），自动恢复全频段"
+                )
+                return true
+            }
+            appendLog("已清理上次扫描中断标记：当前基带未处于收窄频段限制")
+        }
+
+        when (LockStateSync.target(lockState.name, d.restricted)) {
+            LockSyncTarget.BAND_LOCKED -> {
+                val restricted = d.restricted!!
+                val lte = restricted.first
+                val nr = restricted.second
+                val prev = lastLock
+                val same = prev != null && prev.ok &&
+                    prev.nrBands.toSet() == nr && prev.lteBands.toSet() == lte
+                val now = System.currentTimeMillis()
+                val rec = LockRecord(
+                    ts = if (same && prev.ts > 0L) prev.ts else now,
+
+                    carrierId = carrier?.id ?: prev?.carrierId ?: "unknown",
+                    carrierName = carrier?.name ?: prev?.carrierName ?: "",
+                    strategyKey = prev?.strategyKey ?: strategy.key,
+                    nrBands = nr.sorted(),
+                    lteBands = lte.sorted(),
+                    primaryRat = if (nr.isNotEmpty()) "NR" else "LTE",
+                    primaryBand = nr.sorted().firstOrNull() ?: lte.sorted().firstOrNull() ?: -1,
+                    backendId = d.lockBackendId,
+                    backendTitle = d.lockBackendTitle,
+                    ok = true,
+                    verified = true,
+                    note = if (same && prev.note.isNotBlank()) prev.note else "基带回读确认当前锁定",
+                )
+                val changed = lockState != LockUiState.BAND_LOCKED ||
+                    activeLock?.nrBands != rec.nrBands || activeLock?.lteBands != rec.lteBands ||
+                    lastLock?.nrBands != rec.nrBands || lastLock?.lteBands != rec.lteBands
+                activeLock = rec
+                lastLock = rec
+                lockState = LockUiState.BAND_LOCKED
+                lockNotice = ""
+                store.saveLastLock(rec)
+                if (changed) {
+                    appendLog("通道回读同步：当前限制 ${lockTargetShort(rec)}（${rec.backendTitle}），已恢复「已锁定」显示")
+                }
+            }
+            LockSyncTarget.AUTO -> {
+                activeLock = null
+                lastLock = null
+                store.saveLastLock(null)
+                lockState = LockUiState.AUTO
+                appendLog("通道回读同步：当前无频段限制，已同步为「自动选网」")
+            }
+            LockSyncTarget.KEEP -> {
+                if (lockState == LockUiState.AUTO) {
+                    val rec = lastLock
+                    if (rec != null && rec.ok && rec.backendId == "mode" &&
+                        d.modeValue != null && d.modeValue != 27
+                    ) {
+                        activeLock = rec
+                        lockState = LockUiState.MODE_LOCKED
+                        lockModeLabel = modeLabelForOutcome(rec.note, currentPlan())
+                        appendLog("通道回读同步：制式限制仍为 ${d.modeValue}，已恢复「已限制定式」显示")
+                    }
+                }
+            }
+        }
+        return false
+    }
+
     private fun refresh(forceProbe: Boolean = false) {
         if (busy) return
         setBusy(true, "读取设备与网络状态…")
@@ -593,6 +678,12 @@ class MainActivity : AppCompatActivity() {
                     if (forceProbe) registry.invalidate()
                     val ps = runCatching { registry.probes }
                         .getOrElse { emptyMap<String, ProbeResult>() }
+                    // 以回读的基带真实掩码同步锁定 UI（不依赖本地内存状态；失败不影响刷新）
+                    val lockBackend = registry.backends.firstOrNull { it.id != "mode" && ps[it.id]?.available == true }
+                    val restrictedRead = runCatching { lockBackend?.readRestrictedBands() }.getOrNull()
+                    val modeRead = if (ps["mode"]?.available == true) {
+                        runCatching { registry.modeBackend.currentModeValue() }.getOrNull()
+                    } else null
                     val perm = monitor.permissionState()
                     val match = CarrierResolver.resolve(
                         t = tables,
@@ -645,6 +736,10 @@ class MainActivity : AppCompatActivity() {
                         devSystem = "Android ${profile.release}（API ${profile.sdk}）",
                         devVendor = runCatching { profile.vendor }.getOrDefault("unknown"),
                         devVendorLabel = runCatching { profile.vendorLabel() }.getOrDefault("未识别"),
+                        lockBackendId = lockBackend?.id.orEmpty(),
+                        lockBackendTitle = lockBackend?.title.orEmpty(),
+                        restricted = restrictedRead,
+                        modeValue = modeRead,
                     )
                 }
                 rootOk = d.root
@@ -676,6 +771,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     strategy = store.strategy
                 }
+                val needSweepRestore = applyLockReadSync(d)
                 loadedOnce = true
                 setBusy(false)
                 render()
@@ -689,6 +785,7 @@ class MainActivity : AppCompatActivity() {
                     appendLog("root 检测未通过：${RootShell.lastRootDiagnostic.ifBlank { "su 无响应或未授权" }}")
                 }
                 scheduleRootRecheck()
+                if (needSweepRestore) restore(fromInterruptedSweep = true)
             } catch (t: Throwable) {
                 // 刷新链路任何异常都不许把进程带走，留在日志里给人看
                 appendLog("刷新失败：${t.javaClass.simpleName}: ${t.message}")
@@ -898,7 +995,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    internal fun restore() {
+    internal fun restore(fromInterruptedSweep: Boolean = false) {
         val b = backendOrWarn() ?: return
         val prevState = lockState
         if (prevState != LockUiState.LOCKING && prevState != LockUiState.RESTORING) {
@@ -925,9 +1022,10 @@ class MainActivity : AppCompatActivity() {
                 activeLock = null
                 val hm = nowHm()
                 lockState = LockUiState.AUTO
-                lockNotice = when (prevState) {
-                    LockUiState.MODE_LOCKED -> "已解除制式限制，恢复运营商自动选网 · $hm"
-                    LockUiState.AUTO -> "已恢复运营商默认 · $hm"
+                lockNotice = when {
+                    fromInterruptedSweep -> "已清理上次中断扫描的残留锁定，恢复自动选网 · $hm"
+                    prevState == LockUiState.MODE_LOCKED -> "已解除制式限制，恢复运营商自动选网 · $hm"
+                    prevState == LockUiState.AUTO -> "已恢复运营商默认 · $hm"
                     else -> "已解除锁定并恢复运营商默认 · $hm"
                 }
             } else if (prevState != LockUiState.LOCKING && prevState != LockUiState.RESTORING) {
@@ -965,6 +1063,7 @@ class MainActivity : AppCompatActivity() {
             appendLog("无扫描候选")
             return
         }
+        store.sweepInProgress = true
         setBusy(true, "逐频段扫描中，约 ${list.size * 30} 秒…")
         appendLog("开始扫描 ${list.size} 个频段：${list.joinToString { shortBand(it.first, it.second) }}")
         lifecycleScope.launch {
@@ -978,7 +1077,8 @@ class MainActivity : AppCompatActivity() {
             val f = runCatching { engine.saveReport("sweep", carrier, profile, rows) }.getOrNull()
             appendLog("扫描完成，实测库已更新：${measured.size} 个频段" + (f?.let { "，报告：${it.absolutePath}" } ?: ""))
             rows.forEach { appendLog(it.line(tables)) }
-            // 扫描结束引擎已恢复自动选网；同步 UI，避免继续显示「已锁定」
+            // 扫描结束引擎已恢复自动选网；同步 UI 并清除中断标记
+            store.sweepInProgress = false
             activeLock = null
             lockState = LockUiState.AUTO
             lockNotice = "扫描结束已恢复自动选网 · ${nowHm()}"
